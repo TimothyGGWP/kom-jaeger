@@ -123,7 +123,12 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
    </div>
    <div class="row">
     <label>Typ<select id="atype"><option value="riding">Rad</option><option value="running">Laufen</option></select></label>
+    <label>Fahrten laden<select id="range"><option value="0">15 neueste</option><option value="90">letzte 3 Monate</option><option value="365">letzte 12 Monate</option><option value="99999">alle</option></select></label>
    </div>
+   <form id="fAdd" class="row" style="grid-template-columns:minmax(0,1fr) auto;align-items:end">
+    <label>Segment hinzufügen (Strava-Link oder ID)<input id="addSeg" inputmode="url" placeholder="strava.com/segments/123…" style="min-height:44px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg)"></label>
+    <button class="btn" type="submit">Hinzufügen</button>
+   </form>
    <div>
     <div class="when"><span>Zeitpunkt</span><b id="whenTxt">jetzt</b></div>
     <input type="range" id="hour" min="0" max="71" value="0" aria-label="Zeitpunkt der Prognose">
@@ -366,34 +371,57 @@ function addSeg(db,g,pr,st){if(!g||!g.start_latlng||!g.end_latlng||g.private)ret
  o.surf=surfOf(o);db[g.id]=o}
 function segsFromDb(db){const want=$('#atype').value=='riding'?'Ride':'Run';
  return Object.values(db).filter(o=>!o.type||o.type===want).map(o=>mkSeg(Object.assign({},o,{surf:surfOf(o),pts:o.poly?decode(o.poly):line(o.start,o.end)})))}
-async function search(){
+async function search(auto){
  if(!tok){demo();return}
- calls=0;const db=LS.get('segdb',{}),done=new Set(LS.get('actsDone',[]));let note='';
+ if(!auto)calls=0;
+ const db=LS.get('segdb',{}),done=new Set(LS.get('actsDone',[])),rdone=new Set(LS.get('routesDone',[]));let note='',more=false;
+ const days=+$('#range').value,after=days?Math.floor(Date.now()/1000-days*86400):0;LS.set('range',days);
+ const save=()=>{LS.set('segdb',db);LS.set('actsDone',[...done]);LS.set('routesDone',[...rdone])};
  try{
   status('Lade gesternte Segmente …');
   for(const g of await capi('/segments/starred?per_page=100'))addSeg(db,g,g.athlete_pr_effort&&g.athlete_pr_effort.elapsed_time);
-  const fit=$('#atype').value=='riding'?isRide:isRun;let page=1,newActs=0;
-  while(newActs<15&&page<=6){
+  // Segmente aus deinen gespeicherten Strava-Routen (auch nie gefahrene)
+  status('Lade deine Routen …');
+  const aid=tok.ath&&tok.ath.id;
+  if(aid){const routes=await capi(`/athletes/${aid}/routes?per_page=50`);
+   for(const r of routes){const rid=r.id_str||String(r.id);if(rdone.has(rid))continue;
+    status(`Lese Segmente aus Route „${r.name}“ …`);
+    const d=await capi('/routes/'+rid);for(const g of d.segments||[])addSeg(db,g);rdone.add(rid);save()}}
+  const fit=$('#atype').value=='riding'?isRide:isRun;let page=1,n=0;
+  const maxNew=days?Infinity:15;
+  while(n<maxNew){
    status('Lade deine Aktivitäten …');
-   const acts=await capi(`/athlete/activities?per_page=50&page=${page}`);if(!acts.length)break;
-   for(const a of acts){if(newActs>=15)break;if(done.has(a.id)||!fit(a.sport_type||a.type))continue;
-    status(`Lese Segmente aus „${a.name}“ … (${newActs+1}/15)`);
+   const acts=await capi(`/athlete/activities?per_page=100&page=${page}`+(after?`&after=${after}`:''));if(!acts.length)break;
+   for(const a of acts){if(n>=maxNew)break;if(done.has(a.id)||!fit(a.sport_type||a.type))continue;
+    if(left()<25){more=true;throw new Error('BUDGET')} // Rest des Limits für KOM-Zeiten lassen
+    status(`Lese Segmente aus „${a.name}“ (${new Date(a.start_date).toLocaleDateString('de-DE')}) …`);
     const d=await capi(`/activities/${a.id}?include_all_efforts=true`);
     for(const e of d.segment_efforts||[])addSeg(db,e.segment,e.elapsed_time,{id:a.id,t:a.sport_type||a.type});
-    done.add(a.id);newActs++;LS.set('segdb',db);LS.set('actsDone',[...done]);
+    done.add(a.id);n++;save();
    }
-   page++;
+   page++;if(!days&&page>6)break;
   }
- }catch(e){if(e.message==='BUDGET')note=`Strava-Limit für diese 15 Minuten erreicht. Ich lade automatisch um ${scheduleResume(search)} Uhr weiter, lass die Seite einfach offen.`;else note=e.message}
- LS.set('segdb',db);LS.set('actsDone',[...done]);
+ }catch(e){if(e.message==='BUDGET')more=true;else note=e.message}
+ save();
+ const first=!state.segs.length||state.demo;
  state.segs=segsFromDb(db);state.demo=false;
- await afterLoad();
+ await afterLoad(first||!auto);
  if(note){status(note);return}
- fetchDetails();
+ await fetchDetails(more);
+}
+async function addById(v){
+ const m=String(v).match(/(\d{3,})/);if(!m){status('Keine Segment-ID erkannt.');return}
+ if(!tok){status('Bitte zuerst mit Strava verbinden.');return}
+ try{status('Lade Segment …');const d=await api('/segments/'+m[1]);const db=LS.get('segdb',{});
+  addSeg(db,d,d.athlete_segment_stats&&d.athlete_segment_stats.pr_elapsed_time);const o=db[d.id];
+  if(!o){status('Segment ist privat oder hat keine Koordinaten.');return}
+  const x=d.xoms||{};o.kom=x.kom||x.overall||null;o.komT=parseTime(o.kom);o.elev=(d.elevation_high+d.elevation_low)/2||null;o.efforts=d.effort_count;o.poly=d.map&&d.map.polyline;o.at=Date.now();o.added=true;
+  LS.set('segdb',db);state.segs=segsFromDb(db);state.demo=false;await afterLoad(false);select(d.id);classifyOSM();$('#addSeg').value='';
+ }catch(e){status(e.message==='BUDGET'?'Strava-Limit erreicht, bitte in 15 Minuten nochmal.':e.message)}
 }
 function mkSeg(o){o.parts=pieces(o.pts);o.mid=o.pts[Math.floor(o.pts.length/2)];return o}
 const FRESH=30*864e5; // KOM-Zeiten 30 Tage cachen, Verlauf für immer
-async function fetchDetails(){ // sichtbare & nahe Segmente zuerst, 4 Anfragen parallel
+async function fetchDetails(more){ // sichtbare & nahe Segmente zuerst, 4 Anfragen parallel
  const db=LS.get('segdb',{}),now=Date.now(),c=map.getCenter(),b=map.getBounds();
  const vis=new Set(filtered().map(o=>o.s.id));
  const prio=s=>(vis.has(s.id)?0:2)+(b.contains(s.mid)?0:1);
@@ -411,7 +439,8 @@ async function fetchDetails(){ // sichtbare & nahe Segmente zuerst, 4 Anfragen p
  async function worker(){while(todo.length&&!stop&&!state.demo){const s=todo.shift();try{await one(s);k++;status(`KOM-Zeiten: ${k} geladen, ${todo.length} offen …`);if(Date.now()-last>700){last=Date.now();flush()}}catch(e){stop=e;todo.unshift(s)}}}
  await Promise.all([worker(),worker(),worker(),worker()]);
  flush();classifyOSM();
- if(stop){status(stop.message==='BUDGET'?`Strava-Limit für diese 15 Minuten erreicht, ${todo.length} Segmente offen. Geht automatisch um ${scheduleResume(fetchDetails)} Uhr weiter (Seite offen lassen). Geladenes bleibt 30 Tage gespeichert.`:stop.message);return}
+ if(stop){status(stop.message==='BUDGET'?`Strava-Limit für diese 15 Minuten erreicht, ${todo.length} Segmente offen. Geht automatisch um ${scheduleResume(()=>search(true))} Uhr weiter (Seite offen lassen). Geladenes bleibt gespeichert.`:stop.message);return}
+ if(more){status(`Strava-Limit für diese 15 Minuten erreicht, es gibt noch ältere Fahrten. Geht automatisch um ${scheduleResume(()=>search(true))} Uhr weiter (Seite offen lassen).`);return}
  status(`${state.segs.length} Segmente geladen.`);
 }
 async function refreshOne(id){const db=LS.get('segdb',{});if(db[id]){db[id].at=0;LS.set('segdb',db)}const s=state.segs.find(x=>x.id==id);if(s){status('Aktualisiere …');try{calls=0;await fetchDetails()}catch(e){status(e.message)}}}
@@ -429,11 +458,11 @@ function demo(){
  afterLoad().then(()=>status('Demo mit erfundenen Segmenten, Wind ist echt. Verbinde Strava für echte Segmente.'));
 }
 
-async function afterLoad(){
+async function afterLoad(fit=true){
  status('Lade Wind & Prognose …');
  try{await loadWeather(state.segs)}catch(e){status(e.message)}
  render();
- if(state.segs.length){const g=L.featureGroup(state.segs.map(s=>L.polyline(s.pts)));map.fitBounds(g.getBounds(),{padding:[40,40],maxZoom:15})}
+ if(fit&&state.segs.length){const g=L.featureGroup(state.segs.map(s=>L.polyline(s.pts)));map.fitBounds(g.getBounds(),{padding:[40,40],maxZoom:15})}
  status(state.segs.length?`${state.segs.length} Segmente gefunden.`:'Keine Segmente in diesem Ausschnitt.');
 }
 
@@ -454,13 +483,20 @@ function render(){
  $('#whenTxt').textContent=w0?(state.hour?fmtHour(w0.t):'jetzt ('+fmtHour(w0.t)+')'):(state.hour?'+'+state.hour+' h':'jetzt');
  windBox(w0);
  for(const o of arr){
-  const s=o.s,col=colHex(o.r&&o.r.q),on=state.sel===s.id;
-  L.polyline(s.pts,{color:'#fff',weight:on?11:8,opacity:.9}).addTo(layer);
-  const pl=L.polyline(s.pts,{color:col,weight:on?7:5}).addTo(layer);
-  L.circleMarker(s.pts[0],{radius:5,color:'#fff',weight:2,fillColor:col,fillOpacity:1}).addTo(layer);
+  const s=o.s,col=colHex(o.r&&o.r.q),on=state.sel===s.id,dim=state.sel!=null&&!on;
+  if(on)continue;
+  L.polyline(s.pts,{color:'#fff',weight:8,opacity:dim?.15:.9}).addTo(layer);
+  const pl=L.polyline(s.pts,{color:col,weight:dim?3:5,opacity:dim?.25:1}).addTo(layer);
+  if(!dim)L.circleMarker(s.pts[0],{radius:5,color:'#fff',weight:2,fillColor:col,fillOpacity:1}).addTo(layer);
   pl.on('click',()=>select(s.id));
   pl.bindTooltip(esc(s.name),{sticky:true});
  }
+ const so=arr.find(o=>o.s.id===state.sel);
+ if(so){const s=so.s,col=colHex(so.r&&so.r.q);
+  L.polyline(s.pts,{color:'#0a2540',weight:14,opacity:.9}).addTo(layer);
+  L.polyline(s.pts,{color:col,weight:8}).addTo(layer).bindTooltip(esc(s.name),{sticky:true});
+  L.circleMarker(s.pts[0],{radius:8,color:'#0a2540',weight:3,fillColor:'#fff',fillOpacity:1}).addTo(layer).bindTooltip('Start');
+  L.circleMarker(s.pts[s.pts.length-1],{radius:8,color:'#0a2540',weight:3,fillColor:col,fillOpacity:1}).addTo(layer).bindTooltip('Ziel')}
  const L_=$('#list');
  if(!state.segs.length){L_.innerHTML=`<div class="empty"><b>Noch keine Segmente.</b><br>${tok?'Tippe auf „Meine Segmente laden“. Ich hole deine gesternten Segmente und alle Segmente aus deinen letzten Fahrten. Tipp: Segmente, die du jagen willst, auf Strava mit Stern markieren.':'Verbinde Strava, um deine Segmente zu laden. Ohne Verbindung zeigt „Demo zeigen“ erfundene Segmente mit echtem Wind.'}</div>`;return}
  const unk=$('#surf').value!=='all'?state.segs.filter(x=>!x.surf).length:0;
@@ -527,7 +563,9 @@ $('#dlg').addEventListener('close',()=>{
 /* ---------- Events ---------- */
 $('#bSet').onclick=()=>openSettings(false);
 $('#bConn').onclick=()=>{if(tok){tok=null;LS.set('tok',null);showWho();render();status('Strava getrennt.')}else connect()};
-$('#bSearch').onclick=search;
+$('#bSearch').onclick=()=>search(false);
+$('#fAdd').addEventListener('submit',e=>{e.preventDefault();addById($('#addSeg').value)});
+$('#range').value=String(LS.get('range',0));
 $('#fPlace').addEventListener('submit',async e=>{e.preventDefault();const q=$('#place').value.trim();if(!q)return;status('Suche Ort …');try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q));const j=await r.json();if(!j.length){status('Ort nicht gefunden.');return}map.setView([+j[0].lat,+j[0].lon],13);status('')}catch(err){status('Ortssuche nicht erreichbar.')}});
 $('#bLoc').onclick=()=>{status('Suche Standort …');navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>{map.setView([p.coords.latitude,p.coords.longitude],13);status('')},e=>status(e&&e.code===1?'Standort blockiert: Erlaube den Standort für diese Seite im Browser (Schloss-Symbol in der Adressleiste) oder suche oben einen Ort.':'Standort nicht verfügbar. Suche oben einen Ort oder verschiebe die Karte.'),{timeout:10000}):status('Standort nicht verfügbar.')};
 ['gMin','gMax','dMin','dMax','sort','onlyTail','onlyDo','surf'].forEach(i=>$('#'+i).addEventListener('input',render));
