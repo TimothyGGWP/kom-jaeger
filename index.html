@@ -138,7 +138,7 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
   <div class="mapbtns">
    <form id="fPlace" style="display:flex"><input id="place" placeholder="Ort suchen" aria-label="Ort suchen" style="min-height:44px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--panel);width:150px;box-shadow:0 4px 16px rgba(0,0,0,.2)"></form>
    <button class="btn" id="bLoc" type="button">Mein Standort</button>
-   <button class="btn pri" id="bSearch" type="button">Segmente hier suchen</button>
+   <button class="btn pri" id="bSearch" type="button">Demo zeigen</button>
   </div>
   <div class="wind" id="windBox" hidden></div>
   <div id="detail" aria-live="polite"></div>
@@ -273,7 +273,7 @@ $('#cbDom').textContent=location.hostname||'localhost';
 function connect(){
  if(!cfg.cid||!cfg.csec){openSettings(true);return}
  const u=new URL('https://www.strava.com/oauth/authorize');
- u.search=new URLSearchParams({client_id:cfg.cid,response_type:'code',redirect_uri:redirect,approval_prompt:'auto',scope:'read,profile:read_all,activity:read'});
+ u.search=new URLSearchParams({client_id:cfg.cid,response_type:'code',redirect_uri:redirect,approval_prompt:'auto',scope:'read,read_all,profile:read_all,activity:read_all'});
  location.href=u;
 }
 async function tokenReq(params){
@@ -286,7 +286,9 @@ async function api(path){
  if(tok.e<Date.now()/1000+60)await tokenReq({grant_type:'refresh_token',refresh_token:tok.r});
  const r=await fetch('https://www.strava.com/api/v3'+path,{headers:{Authorization:'Bearer '+tok.a}});
  if(r.status===429)throw new Error('Strava-Limit erreicht (100 Anfragen / 15 Min). Bitte kurz warten.');
- if(r.status===401){tok=null;LS.set('tok',null);showWho();throw new Error('Strava-Verbindung abgelaufen, bitte neu verbinden.')}
+ if(r.status===401||r.status===403){let j={};try{j=await r.json()}catch(e){}
+  if((j.errors||[]).some(x=>x.field==='access_token')){tok=null;LS.set('tok',null);showWho();throw new Error('Strava-Verbindung abgelaufen, bitte neu verbinden.')}
+  throw new Error(`Strava verweigert den Zugriff auf ${path.split('?')[0]} (${r.status}${(j.errors||[]).map(x=>': '+x.field+' '+x.code).join('')}).`)}
  if(!r.ok)throw new Error('Strava-Fehler '+r.status);
  return r.json();
 }
@@ -296,7 +298,7 @@ async function handleReturn(){
  const code=p.get('code');if(!code)return;
  history.replaceState(null,'',redirect);
  status('Verbinde mit Strava …');
- try{await tokenReq({code,grant_type:'authorization_code'});await loadAthlete();status('Verbunden. Zoom auf deine Gegend und tippe „Segmente hier suchen“.')}
+ try{await tokenReq({code,grant_type:'authorization_code'});await loadAthlete();status('Verbunden. Tippe „Meine Segmente laden“.')}
  catch(e){status(e.message)}
 }
 async function loadAthlete(){
@@ -308,44 +310,61 @@ function showWho(){
  const a=tok&&tok.ath;
  $('#who').textContent=a?`Verbunden: ${a.firstname||''} ${a.lastname||''} · FTP ${cfg.ftp} W · ${fmtN(+cfg.kg,1)} kg`:'Nicht mit Strava verbunden';
  $('#bConn').textContent=tok?'Trennen':'Mit Strava verbinden';
+ $('#bSearch').textContent=tok?'Meine Segmente laden':'Demo zeigen';
 }
 
-/* Segmente suchen: Kartenausschnitt in Kacheln, je max. 10 Treffer */
+/* Segmente laden: Strava hat /segments/explore am 1.9.2026 für normale Apps abgeschaltet.
+   Darum: gesternte Segmente + Segmente aus deinen eigenen Fahrten, lokal gecacht. */
+let calls=0;const BUDGET=85;
+async function capi(p){if(calls>=BUDGET)throw new Error('BUDGET');calls++;return api(p)}
+const isRide=t=>/Ride$/.test(t||'')&&t!=='VirtualRide',isRun=t=>/Run$/.test(t||'')&&t!=='VirtualRun';
+function line(a,b){const o=[];for(let k=0;k<=6;k++)o.push([a[0]+(b[0]-a[0])*k/6,a[1]+(b[1]-a[1])*k/6]);return o}
+function addSeg(db,g,pr){if(!g||!g.start_latlng||!g.end_latlng||g.private)return;const o=db[g.id]||{};
+ Object.assign(o,{id:g.id,name:g.name,distance:g.distance,avg_grade:g.average_grade??g.avg_grade??0,elev_diff:(g.elevation_high-g.elevation_low)||o.elev_diff||0,start:g.start_latlng,end:g.end_latlng,type:g.activity_type||o.type});
+ if(pr&&(!o.prT||pr<o.prT))o.prT=pr;db[g.id]=o}
+function segsFromDb(db){const want=$('#atype').value=='riding'?'Ride':'Run';
+ return Object.values(db).filter(o=>!o.type||o.type===want).map(o=>mkSeg(Object.assign({},o,{pts:o.poly?decode(o.poly):line(o.start,o.end)})))}
 async function search(){
  if(!tok){demo();return}
- const b=map.getBounds(),n=map.getZoom()>=13?2:3;
- const s=b.getSouth(),w=b.getWest(),dl=(b.getNorth()-s)/n,dg=(b.getEast()-w)/n;
- const found=new Map();
+ calls=0;const db=LS.get('segdb',{}),done=new Set(LS.get('actsDone',[]));let note='';
  try{
-  for(let i=0;i<n;i++)for(let j=0;j<n;j++){
-   status(`Suche Segmente … (${i*n+j+1}/${n*n})`);
-   const bb=[s+i*dl,w+j*dg,s+(i+1)*dl,w+(j+1)*dg].map(x=>x.toFixed(5)).join(',');
-   const r=await api(`/segments/explore?bounds=${bb}&activity_type=${$('#atype').value}`);
-   for(const g of r.segments||[])found.set(g.id,g);
+  status('Lade gesternte Segmente …');
+  for(const g of await capi('/segments/starred?per_page=100'))addSeg(db,g,g.athlete_pr_effort&&g.athlete_pr_effort.elapsed_time);
+  const fit=$('#atype').value=='riding'?isRide:isRun;let page=1,newActs=0;
+  while(newActs<15&&page<=6){
+   status('Lade deine Aktivitäten …');
+   const acts=await capi(`/athlete/activities?per_page=50&page=${page}`);if(!acts.length)break;
+   for(const a of acts){if(newActs>=15)break;if(done.has(a.id)||!fit(a.sport_type||a.type))continue;
+    status(`Lese Segmente aus „${a.name}“ … (${newActs+1}/15)`);
+    const d=await capi(`/activities/${a.id}?include_all_efforts=true`);
+    for(const e of d.segment_efforts||[])addSeg(db,e.segment,e.elapsed_time);
+    done.add(a.id);newActs++;LS.set('segdb',db);LS.set('actsDone',[...done]);
+   }
+   page++;
   }
- }catch(e){status(e.message);if(!found.size)return}
- const cache=LS.get('segcache',{});
- state.segs=[...found.values()].map(g=>{const pts=decode(g.points);const c=cache[g.id];return mkSeg({id:g.id,name:g.name,distance:g.distance,avg_grade:g.avg_grade,elev_diff:g.elev_difference,pts,cat:g.climb_category,
-  komT:c?c.komT:null,prT:c?c.prT:null,elev:c?c.elev:null,kom:c?c.kom:null,efforts:c?c.efforts:null})});
- state.demo=false;
+ }catch(e){if(e.message==='BUDGET')note='Strava erlaubt nur 100 Anfragen pro 15 Minuten. Tippe später nochmal, dann lade ich den Rest.';else note=e.message}
+ LS.set('segdb',db);LS.set('actsDone',[...done]);
+ state.segs=segsFromDb(db);state.demo=false;
  await afterLoad();
+ if(note){status(note);return}
  fetchDetails();
 }
 function mkSeg(o){o.parts=pieces(o.pts);o.mid=o.pts[Math.floor(o.pts.length/2)];return o}
-async function fetchDetails(){ // KOM-Zeiten nachladen (gecacht für 7 Tage)
- const cache=LS.get('segcache',{}),now=Date.now();
- const todo=state.segs.filter(s=>!cache[s.id]||now-cache[s.id].at>7*864e5);
+async function fetchDetails(){ // Verlauf + KOM-Zeiten nachladen (gecacht 7 Tage), nahe Segmente zuerst
+ const db=LS.get('segdb',{}),now=Date.now(),c=map.getCenter();
+ const todo=state.segs.filter(s=>!db[s.id]||!db[s.id].at||now-db[s.id].at>7*864e5).sort((a,b)=>hav(a.mid,[c.lat,c.lng])-hav(b.mid,[c.lat,c.lng]));
  let k=0;
  for(const s of todo){
   if(state.demo)return;
-  status(`Lade KOM-Zeiten … (${++k}/${todo.length})`);
-  try{const d=await api('/segments/'+s.id);
-   const x=d.xoms||{},st=d.athlete_segment_stats||{};
-   s.kom=x.kom||x.overall||null;s.komT=parseTime(s.kom);s.prT=st.pr_elapsed_time||null;s.elev=(d.elevation_high+d.elevation_low)/2||null;s.efforts=d.effort_count;
-   cache[s.id]={komT:s.komT,kom:s.kom,prT:s.prT,elev:s.elev,efforts:s.efforts,at:now};LS.set('segcache',cache);
+  status(`Lade Verlauf & KOM-Zeiten … (${++k}/${todo.length})`);
+  try{const d=await capi('/segments/'+s.id);
+   const x=d.xoms||{},st=d.athlete_segment_stats||{},o=db[s.id]||{};
+   o.kom=x.kom||x.overall||null;o.komT=parseTime(o.kom);o.prT=st.pr_elapsed_time||o.prT||null;o.elev=(d.elevation_high+d.elevation_low)/2||null;o.efforts=d.effort_count;
+   o.poly=d.map&&d.map.polyline||o.poly;o.at=now;db[s.id]=o;LS.set('segdb',db);
+   Object.assign(s,o);if(o.poly){s.pts=decode(o.poly);mkSeg(s)}
    render();if(state.sel===s.id)showDetail(s);
-  }catch(e){status(e.message);return}
-  await sleep(150);
+  }catch(e){status(e.message==='BUDGET'?`Strava-Limit (100 Anfragen / 15 Min) erreicht. ${todo.length-k+1} Segmente fehlen noch, tippe in 15 Minuten nochmal auf „Meine Segmente laden“.`:e.message);return}
+  await sleep(120);
  }
  status(`${state.segs.length} Segmente geladen.`);
 }
@@ -396,7 +415,7 @@ function render(){
   pl.bindTooltip(esc(s.name),{sticky:true});
  }
  const L_=$('#list');
- if(!state.segs.length){L_.innerHTML=`<div class="empty"><b>Noch keine Segmente.</b><br>${tok?'Zoom auf deine Gegend und tippe auf „Segmente hier suchen“.':'Verbinde Strava, um echte Segmente zu laden. Ohne Verbindung zeigt „Segmente hier suchen“ eine Demo mit erfundenen Segmenten und echtem Wind.'}</div>`;return}
+ if(!state.segs.length){L_.innerHTML=`<div class="empty"><b>Noch keine Segmente.</b><br>${tok?'Tippe auf „Meine Segmente laden“. Ich hole deine gesternten Segmente und alle Segmente aus deinen letzten Fahrten. Tipp: Segmente, die du jagen willst, auf Strava mit Stern markieren.':'Verbinde Strava, um deine Segmente zu laden. Ohne Verbindung zeigt „Demo zeigen“ erfundene Segmente mit echtem Wind.'}</div>`;return}
  if(!arr.length){L_.innerHTML='<div class="empty">Kein Segment passt zu den Filtern.</div>';return}
  L_.innerHTML=arr.map(o=>{const s=o.s,q=o.r&&o.r.q;
   return `<button class="seg${state.sel===s.id?' on':''}" data-id="${esc(s.id)}" type="button">
@@ -460,11 +479,12 @@ $('#bSearch').onclick=search;
 $('#fPlace').addEventListener('submit',async e=>{e.preventDefault();const q=$('#place').value.trim();if(!q)return;status('Suche Ort …');try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q));const j=await r.json();if(!j.length){status('Ort nicht gefunden.');return}map.setView([+j[0].lat,+j[0].lon],13);status('')}catch(err){status('Ortssuche nicht erreichbar.')}});
 $('#bLoc').onclick=()=>{status('Suche Standort …');navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>{map.setView([p.coords.latitude,p.coords.longitude],13);status('')},e=>status(e&&e.code===1?'Standort blockiert: Erlaube den Standort für diese Seite im Browser (Schloss-Symbol in der Adressleiste) oder suche oben einen Ort.':'Standort nicht verfügbar. Suche oben einen Ort oder verschiebe die Karte.'),{timeout:10000}):status('Standort nicht verfügbar.')};
 ['gMin','gMax','dMin','dMax','sort','onlyTail','onlyDo'].forEach(i=>$('#'+i).addEventListener('input',render));
+$('#atype').addEventListener('input',()=>{if(tok&&!state.demo){state.segs=segsFromDb(LS.get('segdb',{}));afterLoad()}});
 $('#hour').addEventListener('input',e=>setHour(+e.target.value));
 $('#list').addEventListener('click',e=>{const b=e.target.closest('.seg');if(b)select(b.dataset.id)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#detail').classList.contains('open'))$('#dx').click()});
 
-showWho();render();handleReturn().then(()=>{if(tok&&!tok.ath)loadAthlete()});
+showWho();render();handleReturn().then(()=>{if(tok&&!tok.ath)loadAthlete();if(tok){const db=LS.get('segdb',{});if(Object.keys(db).length){state.segs=segsFromDb(db);afterLoad()}}});
 }
 </script>
 </body>
