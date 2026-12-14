@@ -106,12 +106,12 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
  <aside id="side">
   <div class="filters">
    <div class="row">
-    <label>Steigung min (%)<input type="number" id="gMin" value="-2" step="any"></label>
-    <label>Steigung max (%)<input type="number" id="gMax" value="20" step="any"></label>
+    <label>Steigung min (%)<input type="number" id="gMin" value="-2" step="0.5"></label>
+    <label>Steigung max (%)<input type="number" id="gMax" value="20" step="0.5"></label>
    </div>
    <div class="row">
-    <label>Länge min (km)<input type="number" id="dMin" value="0.2" step="any" min="0"></label>
-    <label>Länge max (km)<input type="number" id="dMax" value="20" step="any" min="0"></label>
+    <label>Länge min (km)<input type="number" id="dMin" value="0.2" step="0.1" min="0"></label>
+    <label>Länge max (km)<input type="number" id="dMax" value="20" step="0.1" min="0"></label>
    </div>
    <div class="row">
     <label>Sortieren nach<select id="sort">
