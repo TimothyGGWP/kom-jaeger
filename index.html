@@ -318,10 +318,10 @@ async function api(path){
  if(r.status===429)throw new Error('BUDGET');
  if(r.status===401||r.status===403){let j={};try{j=await r.json()}catch(e){}
   if((j.errors||[]).some(x=>x.field==='access_token')){tok=null;LS.set('tok',null);showWho();throw new Error('Strava-Verbindung abgelaufen, bitte neu verbinden.')}
-  throw new Error(`Strava verweigert den Zugriff auf ${path.split('?')[0]} (${r.status}${(j.errors||[]).map(x=>': '+x.field+' '+x.code).join('')}).`)}
+  const e=new Error(`Strava verweigert den Zugriff auf ${path.split('?')[0]} (${r.status}${(j.errors||[]).map(x=>': '+x.field+' '+x.code).join('')}).`);e.status=r.status;throw e}
  try{const h=r.headers.get('X-ReadRateLimit-Usage')?'X-ReadRateLimit':'X-RateLimit',u=(r.headers.get(h+'-Usage')||'').split(',').map(Number),l=(r.headers.get(h+'-Limit')||'').split(',').map(Number);
   if(l[0])state.rl={u15:u[0],uD:u[1],lim15:l[0],limD:l[1]}}catch(e){}
- if(!r.ok)throw new Error('Strava-Fehler '+r.status);
+ if(!r.ok){const e=new Error('Strava-Fehler '+r.status);e.status=r.status;throw e}
  return r.json();
 }
 async function handleReturn(){
@@ -350,7 +350,8 @@ function showWho(){
 let calls=0,resumeT=null;const BUDGET=85;state.rl=null;
 function left(){const r=state.rl;if(r&&r.lim15)return Math.min(r.lim15-r.u15,r.limD-r.uD);return BUDGET-calls}
 async function capi(p){if(left()<3)throw new Error('BUDGET');calls++;return api(p)}
-function nextWindow(){const d=new Date();d.setMinutes(Math.floor(d.getMinutes()/15)*15+15,20,0);return d}
+function dayOut(){const r=state.rl;return !!(r&&r.limD&&r.limD-r.uD<3)}
+function nextWindow(){if(dayOut()){const d=new Date();d.setUTCHours(24,1,0,0);return d}const d=new Date();d.setMinutes(Math.floor(d.getMinutes()/15)*15+15,20,0);return d}
 function scheduleResume(fn){clearTimeout(resumeT);const t=nextWindow();resumeT=setTimeout(()=>{calls=0;state.rl=null;fn()},t-Date.now());
  return t.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})}
 const isRide=t=>/Ride$/.test(t||'')&&t!=='VirtualRide',isRun=t=>/Run$/.test(t||'')&&t!=='VirtualRun';
@@ -497,9 +498,11 @@ async function fetchDetails(more,area,actsLeft){ // nur Segmente im gesuchten Be
  const prio=s=>(vis.has(s.id)?0:2)+(b.contains(s.mid)?0:1);
  const todo=state.segs.filter(s=>(!area||area.contains(s.mid))&&(!db[s.id]||!db[s.id].at||now-db[s.id].at>FRESH))
   .sort((a,z)=>prio(a)-prio(z)||hav(a.mid,[c.lat,c.lng])-hav(z.mid,[c.lat,c.lng]));
- let k=0,stop=null;
+ let k=0,stop=null,nMiss=0;
  async function one(s){
-  const d=await capi('/segments/'+s.id);
+  let d;try{d=await capi('/segments/'+s.id)}catch(e){
+   if(!e.status||e.status===429)throw e; // Limit/Verbindung: ganze Warteschlange anhalten
+   const o=db[s.id]||{};o.at=Date.now();o.miss=e.status;db[s.id]=o;Object.assign(s,{at:o.at,miss:o.miss});nMiss++;return} // gelöscht/privat: überspringen
   const x=d.xoms||{},st=d.athlete_segment_stats||{},o=db[s.id]||{};
   o.kom=x.kom||x.overall||null;o.komT=parseTime(o.kom);o.prT=st.pr_elapsed_time||o.prT||null;o.elev=(d.elevation_high+d.elevation_low)/2||null;o.efforts=d.effort_count;
   o.poly=d.map&&d.map.polyline||o.poly;o.at=Date.now();o.surf=surfOf(o);db[s.id]=o;
@@ -509,10 +512,10 @@ async function fetchDetails(more,area,actsLeft){ // nur Segmente im gesuchten Be
  async function worker(){while(todo.length&&!stop&&!state.demo){const s=todo.shift();try{await one(s);k++;status(`KOM-Zeiten: ${k} geladen, ${todo.length} offen …`);if(Date.now()-last>700){last=Date.now();flush()}}catch(e){stop=e;todo.unshift(s)}}}
  await Promise.all([worker(),worker(),worker(),worker()]);
  flush();classifyOSM();
- if(stop){status(stop.message==='BUDGET'?`Strava-Limit für diese 15 Minuten erreicht, ${todo.length} Segmente offen. Geht automatisch um ${scheduleResume(()=>search(true))} Uhr weiter (Seite offen lassen). Geladenes bleibt gespeichert.`:stop.message);return}
- if(more){status(`Strava-Limit für diese 15 Minuten erreicht, ${actsLeft||'einige'} Fahrten in diesem Bereich noch offen. Geht automatisch um ${scheduleResume(()=>search(true))} Uhr weiter (Seite offen lassen).`);return}
+ if(stop){status(stop.message==='BUDGET'?`${dayOut()?'Strava-Tageslimit':'Strava-Limit für diese 15 Minuten'} erreicht, ${todo.length} Segmente offen. Geht automatisch um ${scheduleResume(()=>search(true))} Uhr weiter (Seite offen lassen). Geladenes bleibt gespeichert.`:stop.message);return}
+ if(more){status(`${dayOut()?'Strava-Tageslimit':'Strava-Limit für diese 15 Minuten'} erreicht, ${actsLeft||'einige'} Fahrten in diesem Bereich noch offen. Geht automatisch um ${scheduleResume(()=>search(true))} Uhr weiter (Seite offen lassen).`);return}
  const nIn=area?state.segs.filter(s=>area.contains(s.mid)).length:state.segs.length;
- status(`${nIn} Segmente in diesem Bereich geladen.`);
+ status(`${nIn} Segmente in diesem Bereich geladen.`+(nMiss?` ${nMiss} davon gibt Strava nicht heraus (gelöscht oder privat).`:''));
 }
 async function refreshOne(id){const db=LS.get('segdb',{});if(db[id]){db[id].at=0;LS.set('segdb',db)}const s=state.segs.find(x=>x.id==id);if(s){status('Aktualisiere …');try{calls=0;await fetchDetails()}catch(e){status(e.message)}}}
 
@@ -579,7 +582,7 @@ function render(){
  L_.innerHTML=bulk+arr.map(o=>{const s=o.s,q=o.r&&o.r.q;
   return `<button class="seg${String(state.sel)===String(s.id)?' on':''}" data-id="${esc(s.id)}" type="button">
    <span class="bar" style="background:${colQ(q)}"></span>
-   <span><h3>${esc(s.name)}</h3><span class="meta">${s.surf==='off'?'Offroad · ':''}${fmtKm(s.distance)} · ${fmtN(s.avg_grade,1)} % · KOM ${esc(s.kom||'…')} · ${o.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(o.tail),1)} m/s</span></span>
+   <span><h3>${esc(s.name)}</h3><span class="meta">${s.surf==='off'?'Offroad · ':''}${fmtKm(s.distance)} · ${fmtN(s.avg_grade,1)} % · KOM ${esc(s.kom||(s.miss?'nicht verfügbar':s.at?'keiner':'lädt …'))} · ${o.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(o.tail),1)} m/s</span></span>
    <span class="sc"><b>${q?fmtN(q*100)+' %':'–'}</b>${txtQ(q)}</span></button>`}).join('');
 }
 function windBox(w){
