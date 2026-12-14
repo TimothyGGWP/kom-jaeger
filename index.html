@@ -32,7 +32,11 @@ header .btn.pri{background:var(--acc);border-color:var(--acc)}
 main{flex:1;display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);min-height:0;overflow:hidden}
 #side{display:block;min-height:0;height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;border-right:1px solid var(--line);background:var(--panel)}
 .fsum{padding:10px 16px;font-weight:600;cursor:pointer;border-bottom:1px solid var(--line);min-height:44px;display:flex;align-items:center;gap:8px}
-#fBox:not([open]) .fsum::after{content:"(eingeklappt, Liste hat mehr Platz)";font-weight:400;font-size:13px;color:var(--mute)}
+.fsum{list-style:none;justify-content:space-between}.fsum::-webkit-details-marker{display:none}
+.fsum::before{content:"";width:10px;height:10px;border-right:3px solid currentColor;border-bottom:3px solid currentColor;transform:rotate(45deg);margin:-4px 6px 0 2px;transition:transform .15s}
+#fBox:not([open]) .fsum::before{transform:rotate(-45deg);margin-top:0}
+.fsum .ft{flex:1}.fsum .fh{font-weight:600;font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:var(--bg)}
+#fBox[open] .fh::after{content:"einklappen ▲"}#fBox:not([open]) .fh::after{content:"ausklappen ▼"}
 .status{position:sticky;top:0;z-index:2;background:var(--panel)}
 #map{min-height:300px}
 .filters{padding:8px 12px;border-bottom:1px solid var(--line);display:grid;gap:6px}
@@ -116,7 +120,7 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
 </header>
 <main>
  <aside id="side">
-  <details id="fBox" open><summary class="fsum">Filter</summary>
+  <details id="fBox" open><summary class="fsum"><span class="ft">Filter</span><span class="fh" aria-hidden="true"></span></summary>
   <div class="filters">
    <div class="row" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:6px">
     <label>Steig. min %<input type="number" id="gMin" value="-2" step="0.5"></label>
