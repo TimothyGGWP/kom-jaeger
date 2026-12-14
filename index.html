@@ -359,25 +359,36 @@ function distSeg(p,a,b){const k=Math.cos(rad(p[0])),ax=(a[1]-p[1])*k,ay=a[0]-p[0
  let t=L?-(ax*dx+ay*dy)/L:0;t=Math.max(0,Math.min(1,t));const x=ax+t*dx,y=ay+t*dy;return Math.sqrt(x*x+y*y)}
 let osmBusy=false;
 const OVP=['https://overpass-api.de/api/interpreter','https://lz4.overpass-api.de/api/interpreter','https://z.overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+async function osmApiWays(pts){ // Ausweichquelle: offizielle OSM-API, Kartenausschnitt um das Segment
+ const la=pts.map(p=>p[0]),lo=pts.map(p=>p[1]),pad=0.0004,bb=[Math.min(...lo)-pad,Math.min(...la)-pad,Math.max(...lo)+pad,Math.max(...la)+pad];
+ if((bb[2]-bb[0])*(bb[3]-bb[1])>0.2)return null;
+ try{const r=await fetch('https://api.openstreetmap.org/api/0.6/map.json?bbox='+bb.map(x=>x.toFixed(5)).join(','));if(!r.ok)return null;const j=await r.json();
+  const nd={};for(const e of j.elements)if(e.type==='node')nd[e.id]=[e.lat,e.lon];
+  return j.elements.filter(e=>e.type==='way'&&e.tags&&e.tags.highway).map(w=>({t:w.tags,g:w.nodes.map(i=>nd[i]).filter(Boolean)})).filter(w=>w.g.length>1)}catch(e){return null}}
 async function overpass(q){for(const u of OVP){try{const r=await fetch(u,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});if(!r.ok)continue;const j=await r.json();if(j&&j.elements)return j}catch(e){}}return null}
 async function classifyOSM(){
  if(osmBusy)return;osmBusy=true;
  try{
-  const db=LS.get('segdb',{});const todo=state.segs.filter(s=>s.poly&&db[s.id]&&db[s.id].osmv!==2&&!db[s.id].ovr);
+  const db=LS.get('segdb',{});const todo=state.segs.filter(s=>s.poly&&db[s.id]&&db[s.id].osmv!==3&&!db[s.id].ovr);
   let k=0;
   for(const s of todo){
    if(state.demo)break;
    status(`Prüfe Untergrund in OpenStreetMap … (${++k}/${todo.length})`);
    const pts=s.pts,step=Math.max(1,Math.ceil(pts.length/25)),sm=pts.filter((_,i)=>i%step===0).concat([pts[pts.length-1]]);
    const q=`[out:json][timeout:25];way(around:20,${sm.map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join(',')})[highway];out tags geom;`;
-   let j=await overpass(q);if(!j){state.osmFail=true;status('OpenStreetMap-Server gerade nicht erreichbar. Ich versuche es in 3 Minuten erneut, bis dahin gilt Fahrrad/Fahrttyp/Name.');setTimeout(classifyOSM,180000);break}state.osmFail=false;
-   const ways=(j.elements||[]).filter(w=>w.geometry&&w.geometry.length>1).map(w=>({c:wayClass(w.tags||{}),g:w.geometry.map(n=>[n.lat,n.lon])}));
-   // je Messpunkt den nächstgelegenen Weg nehmen (nicht alle Wege in der Nähe zählen)
-   let road=0,off=0;
+   let ways=null;const j=await overpass(q);
+   if(j)ways=j.elements.filter(w=>w.geometry&&w.geometry.length>1).map(w=>({t:w.tags||{},g:w.geometry.map(n=>[n.lat,n.lon])}));
+   else ways=await osmApiWays(pts);
+   if(!ways){state.osmFail=true;status('OpenStreetMap gerade nicht erreichbar. Neuer Versuch in 3 Minuten, bis dahin gilt Rad/Fahrttyp/Name.');setTimeout(classifyOSM,180000);break}
+   state.osmFail=false;
+   // je Messpunkt den nächstgelegenen Weg (max. 25 m) nehmen
+   let road=0,off=0;const dbg={};
    for(const p of sm){let best=null,bd=1e9;for(const w of ways)for(let i=1;i<w.g.length;i++){const d=distSeg(p,w.g[i-1],w.g[i]);if(d<bd){bd=d;best=w}}
-    if(best&&best.c==='off')off++;else if(best&&best.c==='road')road++}
+    if(!best||bd*111320>25){dbg['kein Weg in 25 m']=(dbg['kein Weg in 25 m']||0)+1;continue}
+    const c=wayClass(best.t),key=[best.t.highway,best.t.surface&&'Belag '+best.t.surface,best.t.tracktype,best.t.smoothness].filter(Boolean).join(' · ')+' → '+(c==='off'?'Offroad':c==='road'?'Straße':'unklar');
+    dbg[key]=(dbg[key]||0)+1;if(c==='off')off++;else if(c==='road')road++}
    const d2=LS.get('segdb',{});const o=d2[s.id];if(!o)continue;
-   const n=road+off;o.osm=n?(off/n>=0.35?'off':'road'):null;o.osmv=2;o.offShare=n?off/n:null;o.surf=surfOf(o);d2[s.id]=o;LS.set('segdb',d2);Object.assign(s,{osm:o.osm,osmv:2,offShare:o.offShare,surf:o.surf});render();
+   const n=road+off;o.osm=n?(off/n>=0.35?'off':'road'):null;o.osmv=3;o.offShare=n?off/n:null;o.osmDbg=dbg;o.surf=surfOf(o);d2[s.id]=o;LS.set('segdb',d2);Object.assign(s,{osm:o.osm,osmv:3,offShare:o.offShare,osmDbg:dbg,surf:o.surf});render();if(String(state.sel)===String(s.id))showDetail(s);
    await sleep(1100);
   }
  }finally{osmBusy=false}
@@ -563,7 +574,8 @@ function showDetail(s){
  <div class="axis"><span>jetzt</span><span>+24 h</span><span>+48 h</span><span>+72 h</span></div>
  <p class="small">Blasse Balken = Nacht. Tippe einen Balken, um diesen Zeitpunkt zu wählen.</p>
  ${best?`<p><b>Bestes Fenster:</b> ${esc(fmtHour(best.t))} mit ${fmtN(best.q*100)} % (${best.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(best.tail)*3.6)} km/h).</p>`:''}
- ${String(s.id).startsWith('d')?'':`<p class="small">Untergrund: <b>${s.surf==='off'?'Offroad':s.surf==='road'?'Straße':'unbekannt'}</b>${({ovr:' (von dir gesetzt, bleibt so)',osm:` (OpenStreetMap: ${s.offShare!=null?Math.round(s.offShare*100)+' % unbefestigt':'Wegdaten'})`,bike:' (aus deinem Rad bei diesen Fahrten)',type:' (aus dem Fahrttyp Gravel/MTB vs. Rad)',name:' (aus dem Segmentnamen)'})[surfSrc(s)]||''}${s.osmv===2||s.ovr?'':state.osmFail?' · OpenStreetMap-Prüfung gerade nicht möglich':' · OpenStreetMap-Prüfung steht noch aus'}</p>
+ ${String(s.id).startsWith('d')?'':`<p class="small">Untergrund: <b>${s.surf==='off'?'Offroad':s.surf==='road'?'Straße':'unbekannt'}</b>${({ovr:' (von dir gesetzt, bleibt so)',osm:` (OpenStreetMap: ${s.offShare!=null?Math.round(s.offShare*100)+' % unbefestigt':'Wegdaten'})`,bike:' (aus deinem Rad bei diesen Fahrten)',type:' (aus dem Fahrttyp Gravel/MTB vs. Rad)',name:' (aus dem Segmentnamen)'})[surfSrc(s)]||''}${s.osmv===3||s.ovr?'':state.osmFail?' · OpenStreetMap-Prüfung gerade nicht möglich':' · OpenStreetMap-Prüfung steht noch aus'}</p>
+ ${s.osmDbg?`<details class="small"><summary>Was OpenStreetMap entlang des Segments sieht</summary>${Object.entries(s.osmDbg).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div>${v}× ${esc(k)}</div>`).join('')}</details>`:''}
  <div class="acts" style="justify-content:flex-start"><button class="btn" type="button" data-surf="road">Ist Straße</button><button class="btn" type="button" data-surf="off">Ist Offroad</button><button class="btn" type="button" id="bRef">KOM neu laden</button></div>`}
  ${String(s.id).startsWith('d')?'<p class="small">Demo-Segment, erfunden.</p>':`<p><a href="https://www.strava.com/segments/${encodeURIComponent(s.id)}" target="_blank" rel="noopener">Auf Strava öffnen</a></p>`}
  <p class="small">Schätzung: Physikmodell mit deinem Gewicht, FTP, Sitzposition, Rollwiderstand ${s.surf==='off'?'Schotter '+cfg.crrO:'Asphalt '+cfg.crrR} und Wind (10 m-Wind × ${WIND_H} für Fahrerhöhe), Steigung gleichmäßig angenommen. Ausdauer-Kurve: 96 % FTP + W′/Dauer.</p>`;
