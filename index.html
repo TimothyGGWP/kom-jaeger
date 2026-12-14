@@ -12,7 +12,7 @@
 :root{color-scheme:light dark;
  --bg:light-dark(#f4f6f8,#0b1622);--panel:light-dark(#ffffff,#122133);--ink:light-dark(#0b1622,#eaf1f8);
  --mute:light-dark(#5b6b7c,#9fb1c4);--line:light-dark(#dde3ea,#21344a);--deep:#0a2540;
- --acc:#ff5c8a;--sky:#8fd3ff;--good:#0072b2;--mid:#e69f00;--bad:#882255}
+ --acc:#ff5c8a;--sky:#8fd3ff;--good:#1a9850;--mid:#e69f00;--bad:#882255}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;display:flex;flex-direction:column}
@@ -256,7 +256,7 @@ function ratingOf(seg,hi){
  return {need,have,q:have/need};
 }
 const colQ=q=>q==null?'#8a9aab':q>=1.03?'var(--good)':q>=0.95?'var(--mid)':'var(--bad)';
-const colHex=q=>q==null?'#8a9aab':q>=1.03?'#0072b2':q>=0.95?'#e69f00':'#882255';
+const colHex=q=>q==null?'#8a9aab':q>=1.03?'#1a9850':q>=0.95?'#e69f00':'#882255';
 const txtQ=q=>q==null?'KOM-Zeit fehlt':q>=1.03?'Realistisch':q>=0.95?'Knapp':'Schwer';
 
 /* ---------- Wetter (Open-Meteo) ---------- */
@@ -484,7 +484,7 @@ function render(){
  $('#whenTxt').textContent=w0?(state.hour?fmtHour(w0.t):'jetzt ('+fmtHour(w0.t)+')'):(state.hour?'+'+state.hour+' h':'jetzt');
  windBox(w0);
  for(const o of arr){
-  const s=o.s,col=colHex(o.r&&o.r.q),on=state.sel===s.id,dim=state.sel!=null&&!on;
+  const s=o.s,col=colHex(o.r&&o.r.q),on=String(state.sel)===String(s.id),dim=state.sel!=null&&!on;
   if(on||dim)continue;
   L.polyline(s.pts,{color:'#fff',weight:8,opacity:.9}).addTo(layer);
   const pl=L.polyline(s.pts,{color:col,weight:5}).addTo(layer);
@@ -492,7 +492,7 @@ function render(){
   pl.on('click',()=>select(s.id));
   pl.bindTooltip(esc(s.name),{sticky:true});
  }
- const ss=state.segs.find(x=>x.id===state.sel);
+ const ss=state.segs.find(x=>String(x.id)===String(state.sel));
  if(ss){const s=ss,r=ratingOf(s,state.hour),col=colHex(r&&r.q);
   L.polyline(s.pts,{color:'#000',weight:20,opacity:.85,lineCap:'round'}).addTo(layer);
   L.polyline(s.pts,{color:'#fff',weight:14,lineCap:'round'}).addTo(layer);
@@ -506,7 +506,7 @@ function render(){
  const unk=$('#surf').value!=='all'?state.segs.filter(x=>!x.surf).length:0;
  if(!arr.length){L_.innerHTML='<div class="empty">Kein Segment passt zu den Filtern.'+(unk?` ${unk} Segmente mit noch unbekanntem Untergrund sind ausgeblendet.`:'')+'</div>';return}
  L_.innerHTML=arr.map(o=>{const s=o.s,q=o.r&&o.r.q;
-  return `<button class="seg${state.sel===s.id?' on':''}" data-id="${esc(s.id)}" type="button">
+  return `<button class="seg${String(state.sel)===String(s.id)?' on':''}" data-id="${esc(s.id)}" type="button">
    <span class="bar" style="background:${colQ(q)}"></span>
    <span><h3>${esc(s.name)}</h3><span class="meta">${s.surf==='off'?'Offroad · ':''}${fmtKm(s.distance)} · ${fmtN(s.avg_grade,1)} % · KOM ${esc(s.kom||'…')} · ${o.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(o.tail),1)} m/s</span></span>
    <span class="sc"><b>${q?fmtN(q*100)+' %':'–'}</b>${txtQ(q)}</span></button>`}).join('');
@@ -516,7 +516,7 @@ function windBox(w){
  b.innerHTML=`<svg viewBox="-20 -20 40 40" aria-hidden="true"><circle r="19" fill="var(--bg)"/><g transform="rotate(${w.wd+180})"><path d="M0,-14 L7,6 L0,2 L-7,6Z" fill="var(--acc)"/></g></svg>
  <span><b>${fmtN(w.ws*3.6)} km/h</b> aus ${dirTxt(w.wd)}<br><span class="small">Böen ${fmtN(w.gust*3.6)} km/h · ${fmtN(w.temp)} °C</span></span>`;
 }
-function select(id){state.sel=id;render();const s=state.segs.find(x=>x.id==id);if(s){showDetail(s);const wide=innerWidth>820;map.fitBounds(L.polyline(s.pts).getBounds(),{paddingTopLeft:[60,80],paddingBottomRight:[wide?440:60,wide?60:innerHeight*0.75],maxZoom:16})}}
+function select(id){const hit=state.segs.find(x=>String(x.id)===String(id));state.sel=hit?hit.id:id;render();const s=state.segs.find(x=>x.id==id);if(s){showDetail(s);const wide=innerWidth>820;map.fitBounds(L.polyline(s.pts).getBounds(),{paddingTopLeft:[60,80],paddingBottomRight:[wide?440:60,wide?60:innerHeight*0.75],maxZoom:16})}}
 function showDetail(s){
  const d=$('#detail');d.classList.add('open');
  const hi=state.hour,w=wxAt(s,hi),r=ratingOf(s,hi),tail=tailFor(s,w);
