@@ -105,12 +105,12 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
  <aside id="side">
   <div class="filters">
    <div class="row">
-    <label>Steigung min (%)<input type="number" id="gMin" value="-2" step="0.5"></label>
-    <label>Steigung max (%)<input type="number" id="gMax" value="20" step="0.5"></label>
+    <label>Steigung min (%)<input type="number" id="gMin" value="-2" step="any"></label>
+    <label>Steigung max (%)<input type="number" id="gMax" value="20" step="any"></label>
    </div>
    <div class="row">
-    <label>Länge min (km)<input type="number" id="dMin" value="0.2" step="0.1" min="0"></label>
-    <label>Länge max (km)<input type="number" id="dMax" value="20" step="0.5" min="0"></label>
+    <label>Länge min (km)<input type="number" id="dMin" value="0.2" step="any" min="0"></label>
+    <label>Länge max (km)<input type="number" id="dMax" value="20" step="any" min="0"></label>
    </div>
    <div class="row">
     <label>Sortieren nach<select id="sort">
@@ -119,6 +119,9 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
      <option value="grade">Steigung</option>
      <option value="dist">Länge</option>
     </select></label>
+    <label>Untergrund<select id="surf"><option value="all">Alle</option><option value="road">Straße</option><option value="off">Offroad</option></select></label>
+   </div>
+   <div class="row">
     <label>Typ<select id="atype"><option value="riding">Rad</option><option value="running">Laufen</option></select></label>
    </div>
    <div>
@@ -146,7 +149,7 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
 </main>
 
 <dialog id="dlg">
- <form method="dialog" id="setForm">
+ <form method="dialog" id="setForm" novalidate>
   <h2>Einstellungen</h2>
   <p class="small" style="margin:0">Alles hier bleibt nur in diesem Browser gespeichert und geht ausschließlich an Strava.</p>
   <details id="howto">
@@ -158,18 +161,18 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
    </ol>
   </details>
   <div class="row">
-   <label>Client ID<input type="number" id="cid" inputmode="numeric"></label>
+   <label>Client ID<input type="text" id="cid" inputmode="numeric"></label>
    <label>Client Secret<input type="password" id="csec" autocomplete="off" style="min-height:44px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg)"></label>
   </div>
   <h2 style="font-size:18px;margin-top:6px">Deine Leistung</h2>
   <p class="small" style="margin:0">Wird nach dem Verbinden aus deinem Strava-Profil übernommen (FTP, Gewicht), falls dort hinterlegt.</p>
   <div class="row">
-   <label>FTP (Watt)<input type="number" id="ftp" value="250"></label>
-   <label>Körpergewicht (kg)<input type="number" id="kg" value="75" step="0.5"></label>
+   <label>FTP (Watt)<input type="number" id="ftp" value="250" step="any"></label>
+   <label>Körpergewicht (kg)<input type="number" id="kg" value="75" step="any"></label>
   </div>
   <div class="row">
-   <label>Rad + Ausrüstung (kg)<input type="number" id="bike" value="9" step="0.5"></label>
-   <label>Sprint-Reserve W′ (kJ)<input type="number" id="wp" value="18" step="1"></label>
+   <label>Rad + Ausrüstung (kg)<input type="number" id="bike" value="9" step="any"></label>
+   <label>Sprint-Reserve W′ (kJ)<input type="number" id="wp" value="18" step="any"></label>
   </div>
   <div class="row">
    <label>Position<select id="cda">
@@ -195,9 +198,11 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
 {
 const $=s=>document.querySelector(s);
 const LS={get(k,d){try{const v=localStorage.getItem('kj_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('kj_'+k,JSON.stringify(v))}catch(e){}}};
+const num=(v,d=0)=>{const n=parseFloat(String(v??'').replace(',','.'));return isFinite(n)?n:d};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const state={segs:[],sel:null,hour:0,wx:null,demo:false};
 let cfg=Object.assign({cid:'',csec:'',ftp:250,kg:75,bike:9,wp:18,cda:0.32,crr:0.004},LS.get('cfg',{}));
+for(const k of ['ftp','kg','bike','wp','cda','crr'])cfg[k]=num(cfg[k],{ftp:250,kg:75,bike:9,wp:18,cda:0.32,crr:0.004}[k]);
 let tok=LS.get('tok',null);
 
 /* ---------- Karte ---------- */
@@ -232,7 +237,8 @@ function powerFor(seg,T,w){ // benötigte Leistung (W) für Zeit T bei Wind w={w
  let aero=0,L=0;
  for(const p of seg.parts){const hw=w?w.ws*WIND_H*Math.cos(rad(w.wd-p.b)):0;const va=v+hw;aero+=p.l*0.5*rho*cfg.cda*va*Math.abs(va)*v;L+=p.l}
  aero/=L;
- const grav=m*g*v*(Math.sin(th)+cfg.crr*Math.cos(th));
+ const crr=seg.surf==='off'?Math.max(cfg.crr,0.012):cfg.crr;
+ const grav=m*g*v*(Math.sin(th)+crr*Math.cos(th));
  return Math.max(0,(grav+aero)/0.97);
 }
 function solveT(seg,P,w){let lo=seg.distance/40,hi=seg.distance/0.8;for(let k=0;k<50;k++){const m=(lo+hi)/2;if(powerFor(seg,m,w)>P)lo=m;else hi=m}return (lo+hi)/2}
@@ -285,10 +291,12 @@ async function api(path){
  if(!tok)throw new Error('Nicht mit Strava verbunden');
  if(tok.e<Date.now()/1000+60)await tokenReq({grant_type:'refresh_token',refresh_token:tok.r});
  const r=await fetch('https://www.strava.com/api/v3'+path,{headers:{Authorization:'Bearer '+tok.a}});
- if(r.status===429)throw new Error('Strava-Limit erreicht (100 Anfragen / 15 Min). Bitte kurz warten.');
+ if(r.status===429)throw new Error('BUDGET');
  if(r.status===401||r.status===403){let j={};try{j=await r.json()}catch(e){}
   if((j.errors||[]).some(x=>x.field==='access_token')){tok=null;LS.set('tok',null);showWho();throw new Error('Strava-Verbindung abgelaufen, bitte neu verbinden.')}
   throw new Error(`Strava verweigert den Zugriff auf ${path.split('?')[0]} (${r.status}${(j.errors||[]).map(x=>': '+x.field+' '+x.code).join('')}).`)}
+ try{const h=r.headers.get('X-ReadRateLimit-Usage')?'X-ReadRateLimit':'X-RateLimit',u=(r.headers.get(h+'-Usage')||'').split(',').map(Number),l=(r.headers.get(h+'-Limit')||'').split(',').map(Number);
+  if(l[0])state.rl={u15:u[0],uD:u[1],lim15:l[0],limD:l[1]}}catch(e){}
  if(!r.ok)throw new Error('Strava-Fehler '+r.status);
  return r.json();
 }
@@ -303,7 +311,7 @@ async function handleReturn(){
 }
 async function loadAthlete(){
  try{const a=await api('/athlete');tok.ath=a;LS.set('tok',tok);
-  let ch=false;if(a.ftp){cfg.ftp=a.ftp;ch=true}if(a.weight){cfg.kg=a.weight;ch=true}if(ch)LS.set('cfg',cfg)}catch(e){}
+  let ch=false;if(a.ftp){cfg.ftp=a.ftp;ch=true}if(a.weight){cfg.kg=Math.round(num(a.weight)*10)/10;ch=true}if(ch)LS.set('cfg',cfg)}catch(e){}
  showWho();
 }
 function showWho(){
@@ -315,15 +323,24 @@ function showWho(){
 
 /* Segmente laden: Strava hat /segments/explore am 1.9.2026 für normale Apps abgeschaltet.
    Darum: gesternte Segmente + Segmente aus deinen eigenen Fahrten, lokal gecacht. */
-let calls=0;const BUDGET=85;
-async function capi(p){if(calls>=BUDGET)throw new Error('BUDGET');calls++;return api(p)}
+let calls=0,resumeT=null;const BUDGET=85;state.rl=null;
+function left(){const r=state.rl;if(r&&r.lim15)return Math.min(r.lim15-r.u15,r.limD-r.uD);return BUDGET-calls}
+async function capi(p){if(left()<3)throw new Error('BUDGET');calls++;return api(p)}
+function nextWindow(){const d=new Date();d.setMinutes(Math.floor(d.getMinutes()/15)*15+15,20,0);return d}
+function scheduleResume(fn){clearTimeout(resumeT);const t=nextWindow();resumeT=setTimeout(()=>{calls=0;state.rl=null;fn()},t-Date.now());
+ return t.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})}
 const isRide=t=>/Ride$/.test(t||'')&&t!=='VirtualRide',isRun=t=>/Run$/.test(t||'')&&t!=='VirtualRun';
 function line(a,b){const o=[];for(let k=0;k<=6;k++)o.push([a[0]+(b[0]-a[0])*k/6,a[1]+(b[1]-a[1])*k/6]);return o}
-function addSeg(db,g,pr){if(!g||!g.start_latlng||!g.end_latlng||g.private)return;const o=db[g.id]||{};
+const OFFRX=/trail|gravel|schotter|wald|forst|mtb|single|downhill|bikepark|feldweg|waldweg|flow|enduro/i;
+const OFFT=new Set(['MountainBikeRide','GravelRide','EMountainBikeRide','TrailRun']);
+function surfOf(o){return o.ovr||(o.off>o.road?'off':o.road?'road':OFFRX.test(o.name||'')?'off':null)}
+function addSeg(db,g,pr,st){if(!g||!g.start_latlng||!g.end_latlng||g.private)return;const o=db[g.id]||{};
  Object.assign(o,{id:g.id,name:g.name,distance:g.distance,avg_grade:g.average_grade??g.avg_grade??0,elev_diff:(g.elevation_high-g.elevation_low)||o.elev_diff||0,start:g.start_latlng,end:g.end_latlng,type:g.activity_type||o.type});
- if(pr&&(!o.prT||pr<o.prT))o.prT=pr;db[g.id]=o}
+ if(pr&&(!o.prT||pr<o.prT))o.prT=pr;
+ if(st){o.acts=o.acts||[];if(!o.acts.includes(st.id)){o.acts.push(st.id);if(OFFT.has(st.t))o.off=(o.off||0)+1;else o.road=(o.road||0)+1}}
+ o.surf=surfOf(o);db[g.id]=o}
 function segsFromDb(db){const want=$('#atype').value=='riding'?'Ride':'Run';
- return Object.values(db).filter(o=>!o.type||o.type===want).map(o=>mkSeg(Object.assign({},o,{pts:o.poly?decode(o.poly):line(o.start,o.end)})))}
+ return Object.values(db).filter(o=>!o.type||o.type===want).map(o=>mkSeg(Object.assign({},o,{surf:surfOf(o),pts:o.poly?decode(o.poly):line(o.start,o.end)})))}
 async function search(){
  if(!tok){demo();return}
  calls=0;const db=LS.get('segdb',{}),done=new Set(LS.get('actsDone',[]));let note='';
@@ -337,12 +354,12 @@ async function search(){
    for(const a of acts){if(newActs>=15)break;if(done.has(a.id)||!fit(a.sport_type||a.type))continue;
     status(`Lese Segmente aus „${a.name}“ … (${newActs+1}/15)`);
     const d=await capi(`/activities/${a.id}?include_all_efforts=true`);
-    for(const e of d.segment_efforts||[])addSeg(db,e.segment,e.elapsed_time);
+    for(const e of d.segment_efforts||[])addSeg(db,e.segment,e.elapsed_time,{id:a.id,t:a.sport_type||a.type});
     done.add(a.id);newActs++;LS.set('segdb',db);LS.set('actsDone',[...done]);
    }
    page++;
   }
- }catch(e){if(e.message==='BUDGET')note='Strava erlaubt nur 100 Anfragen pro 15 Minuten. Tippe später nochmal, dann lade ich den Rest.';else note=e.message}
+ }catch(e){if(e.message==='BUDGET')note=`Strava-Limit für diese 15 Minuten erreicht. Ich lade automatisch um ${scheduleResume(search)} Uhr weiter, lass die Seite einfach offen.`;else note=e.message}
  LS.set('segdb',db);LS.set('actsDone',[...done]);
  state.segs=segsFromDb(db);state.demo=false;
  await afterLoad();
@@ -350,24 +367,29 @@ async function search(){
  fetchDetails();
 }
 function mkSeg(o){o.parts=pieces(o.pts);o.mid=o.pts[Math.floor(o.pts.length/2)];return o}
-async function fetchDetails(){ // Verlauf + KOM-Zeiten nachladen (gecacht 7 Tage), nahe Segmente zuerst
- const db=LS.get('segdb',{}),now=Date.now(),c=map.getCenter();
- const todo=state.segs.filter(s=>!db[s.id]||!db[s.id].at||now-db[s.id].at>7*864e5).sort((a,b)=>hav(a.mid,[c.lat,c.lng])-hav(b.mid,[c.lat,c.lng]));
- let k=0;
- for(const s of todo){
-  if(state.demo)return;
-  status(`Lade Verlauf & KOM-Zeiten … (${++k}/${todo.length})`);
-  try{const d=await capi('/segments/'+s.id);
-   const x=d.xoms||{},st=d.athlete_segment_stats||{},o=db[s.id]||{};
-   o.kom=x.kom||x.overall||null;o.komT=parseTime(o.kom);o.prT=st.pr_elapsed_time||o.prT||null;o.elev=(d.elevation_high+d.elevation_low)/2||null;o.efforts=d.effort_count;
-   o.poly=d.map&&d.map.polyline||o.poly;o.at=now;db[s.id]=o;LS.set('segdb',db);
-   Object.assign(s,o);if(o.poly){s.pts=decode(o.poly);mkSeg(s)}
-   render();if(state.sel===s.id)showDetail(s);
-  }catch(e){status(e.message==='BUDGET'?`Strava-Limit (100 Anfragen / 15 Min) erreicht. ${todo.length-k+1} Segmente fehlen noch, tippe in 15 Minuten nochmal auf „Meine Segmente laden“.`:e.message);return}
-  await sleep(120);
+const FRESH=30*864e5; // KOM-Zeiten 30 Tage cachen, Verlauf für immer
+async function fetchDetails(){ // sichtbare & nahe Segmente zuerst, 4 Anfragen parallel
+ const db=LS.get('segdb',{}),now=Date.now(),c=map.getCenter(),b=map.getBounds();
+ const vis=new Set(filtered().map(o=>o.s.id));
+ const prio=s=>(vis.has(s.id)?0:2)+(b.contains(s.mid)?0:1);
+ const todo=state.segs.filter(s=>!db[s.id]||!db[s.id].at||now-db[s.id].at>FRESH)
+  .sort((a,z)=>prio(a)-prio(z)||hav(a.mid,[c.lat,c.lng])-hav(z.mid,[c.lat,c.lng]));
+ let k=0,stop=null;
+ async function one(s){
+  const d=await capi('/segments/'+s.id);
+  const x=d.xoms||{},st=d.athlete_segment_stats||{},o=db[s.id]||{};
+  o.kom=x.kom||x.overall||null;o.komT=parseTime(o.kom);o.prT=st.pr_elapsed_time||o.prT||null;o.elev=(d.elevation_high+d.elevation_low)/2||null;o.efforts=d.effort_count;
+  o.poly=d.map&&d.map.polyline||o.poly;o.at=Date.now();o.surf=surfOf(o);db[s.id]=o;
+  Object.assign(s,o);if(o.poly){s.pts=decode(o.poly);mkSeg(s)}
  }
+ let last=0;const flush=()=>{LS.set('segdb',db);render();const s=state.segs.find(x=>x.id==state.sel);if(s)showDetail(s)};
+ async function worker(){while(todo.length&&!stop&&!state.demo){const s=todo.shift();try{await one(s);k++;status(`KOM-Zeiten: ${k} geladen, ${todo.length} offen …`);if(Date.now()-last>700){last=Date.now();flush()}}catch(e){stop=e;todo.unshift(s)}}}
+ await Promise.all([worker(),worker(),worker(),worker()]);
+ flush();
+ if(stop){status(stop.message==='BUDGET'?`Strava-Limit für diese 15 Minuten erreicht, ${todo.length} Segmente offen. Geht automatisch um ${scheduleResume(fetchDetails)} Uhr weiter (Seite offen lassen). Geladenes bleibt 30 Tage gespeichert.`:stop.message);return}
  status(`${state.segs.length} Segmente geladen.`);
 }
+async function refreshOne(id){const db=LS.get('segdb',{});if(db[id]){db[id].at=0;LS.set('segdb',db)}const s=state.segs.find(x=>x.id==id);if(s){status('Aktualisiere …');try{calls=0;await fetchDetails()}catch(e){status(e.message)}}}
 
 /* Demo: erfundene Segmente um die Kartenmitte, echtes Wetter */
 function demo(){
@@ -392,11 +414,11 @@ async function afterLoad(){
 
 /* ---------- Darstellung ---------- */
 function filtered(){
- const gMin=+$('#gMin').value,gMax=+$('#gMax').value,dMin=+$('#dMin').value*1000,dMax=+$('#dMax').value*1000;
+ const gMin=num($('#gMin').value,-99),gMax=num($('#gMax').value,99),dMin=num($('#dMin').value)*1000,dMax=num($('#dMax').value,999)*1000,sf=$('#surf').value;
  const hi=state.hour,ot=$('#onlyTail').checked,od=$('#onlyDo').checked;
  let arr=state.segs.map(s=>({s,r:ratingOf(s,hi),tail:tailFor(s,wxAt(s,hi))}))
   .filter(o=>o.s.avg_grade>=gMin&&o.s.avg_grade<=gMax&&o.s.distance>=dMin&&o.s.distance<=dMax)
-  .filter(o=>!ot||o.tail>0.5).filter(o=>!od||(o.r&&o.r.q>=0.95));
+  .filter(o=>sf==='all'||!o.s.surf||o.s.surf===sf).filter(o=>!ot||o.tail>0.5).filter(o=>!od||(o.r&&o.r.q>=0.95));
  const k=$('#sort').value;
  arr.sort((a,b)=>k=='chance'?(b.r?b.r.q:-1)-(a.r?a.r.q:-1):k=='tail'?b.tail-a.tail:k=='grade'?b.s.avg_grade-a.s.avg_grade:a.s.distance-b.s.distance);
  return arr;
@@ -420,7 +442,7 @@ function render(){
  L_.innerHTML=arr.map(o=>{const s=o.s,q=o.r&&o.r.q;
   return `<button class="seg${state.sel===s.id?' on':''}" data-id="${esc(s.id)}" type="button">
    <span class="bar" style="background:${colQ(q)}"></span>
-   <span><h3>${esc(s.name)}</h3><span class="meta">${fmtKm(s.distance)} · ${fmtN(s.avg_grade,1)} % · KOM ${esc(s.kom||'…')} · ${o.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(o.tail),1)} m/s</span></span>
+   <span><h3>${esc(s.name)}</h3><span class="meta">${s.surf==='off'?'Offroad · ':''}${fmtKm(s.distance)} · ${fmtN(s.avg_grade,1)} % · KOM ${esc(s.kom||'…')} · ${o.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(o.tail),1)} m/s</span></span>
    <span class="sc"><b>${q?fmtN(q*100)+' %':'–'}</b>${txtQ(q)}</span></button>`}).join('');
 }
 function windBox(w){
@@ -456,10 +478,14 @@ function showDetail(s){
  <div class="axis"><span>jetzt</span><span>+24 h</span><span>+48 h</span><span>+72 h</span></div>
  <p class="small">Blasse Balken = Nacht. Tippe einen Balken, um diesen Zeitpunkt zu wählen.</p>
  ${best?`<p><b>Bestes Fenster:</b> ${esc(fmtHour(best.t))} mit ${fmtN(best.q*100)} % (${best.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(best.tail)*3.6)} km/h).</p>`:''}
+ ${String(s.id).startsWith('d')?'':`<p class="small">Untergrund: <b>${s.surf==='off'?'Offroad':s.surf==='road'?'Straße':'unbekannt'}</b>${s.ovr?' (von dir gesetzt)':' (geschätzt aus deinen Fahrten: Rennrad/Gravel/MTB, sonst aus dem Namen)'}</p>
+ <div class="acts" style="justify-content:flex-start"><button class="btn" type="button" data-surf="road">Ist Straße</button><button class="btn" type="button" data-surf="off">Ist Offroad</button><button class="btn" type="button" id="bRef">KOM neu laden</button></div>`}
  ${String(s.id).startsWith('d')?'<p class="small">Demo-Segment, erfunden.</p>':`<p><a href="https://www.strava.com/segments/${encodeURIComponent(s.id)}" target="_blank" rel="noopener">Auf Strava öffnen</a></p>`}
  <p class="small">Schätzung: Physikmodell mit deinem Gewicht, FTP, Sitzposition und Wind (10 m-Wind × ${WIND_H} für Fahrerhöhe), Steigung gleichmäßig angenommen. Ausdauer-Kurve: 96 % FTP + W′/Dauer.</p>`;
  $('#dx').onclick=()=>{d.classList.remove('open');state.sel=null;render()};
  d.querySelectorAll('.hours div').forEach(el=>el.onclick=()=>{setHour(+el.dataset.h)});
+ d.querySelectorAll('[data-surf]').forEach(el=>el.onclick=()=>{const db=LS.get('segdb',{}),o=db[s.id];if(!o)return;o.ovr=el.dataset.surf;o.surf=surfOf(o);LS.set('segdb',db);s.ovr=o.ovr;s.surf=o.surf;render();showDetail(s)});
+ const rb=d.querySelector('#bRef');if(rb)rb.onclick=()=>refreshOne(s.id);
 }
 function setHour(h){state.hour=h;$('#hour').value=h;render();const s=state.segs.find(x=>x.id==state.sel);if(s)showDetail(s)}
 
@@ -468,7 +494,7 @@ const fields=['cid','csec','ftp','kg','bike','wp','cda','crr'];
 function openSettings(how){fields.forEach(f=>$('#'+f).value=cfg[f]??'');$('#howto').open=!!how||!cfg.cid;$('#dlg').showModal()}
 $('#dlg').addEventListener('close',()=>{
  if($('#dlg').returnValue!=='save')return;
- fields.forEach(f=>{const v=$('#'+f).value.trim();cfg[f]=['cid','csec'].includes(f)?v:+v});
+ fields.forEach(f=>{const v=$('#'+f).value.trim();cfg[f]=['cid','csec'].includes(f)?v:num(v,cfg[f])});
  LS.set('cfg',cfg);showWho();render();const s=state.segs.find(x=>x.id==state.sel);if(s)showDetail(s);
 });
 
@@ -478,7 +504,7 @@ $('#bConn').onclick=()=>{if(tok){tok=null;LS.set('tok',null);showWho();render();
 $('#bSearch').onclick=search;
 $('#fPlace').addEventListener('submit',async e=>{e.preventDefault();const q=$('#place').value.trim();if(!q)return;status('Suche Ort …');try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q));const j=await r.json();if(!j.length){status('Ort nicht gefunden.');return}map.setView([+j[0].lat,+j[0].lon],13);status('')}catch(err){status('Ortssuche nicht erreichbar.')}});
 $('#bLoc').onclick=()=>{status('Suche Standort …');navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>{map.setView([p.coords.latitude,p.coords.longitude],13);status('')},e=>status(e&&e.code===1?'Standort blockiert: Erlaube den Standort für diese Seite im Browser (Schloss-Symbol in der Adressleiste) oder suche oben einen Ort.':'Standort nicht verfügbar. Suche oben einen Ort oder verschiebe die Karte.'),{timeout:10000}):status('Standort nicht verfügbar.')};
-['gMin','gMax','dMin','dMax','sort','onlyTail','onlyDo'].forEach(i=>$('#'+i).addEventListener('input',render));
+['gMin','gMax','dMin','dMax','sort','onlyTail','onlyDo','surf'].forEach(i=>$('#'+i).addEventListener('input',render));
 $('#atype').addEventListener('input',()=>{if(tok&&!state.demo){state.segs=segsFromDb(LS.get('segdb',{}));afterLoad()}});
 $('#hour').addEventListener('input',e=>setHour(+e.target.value));
 $('#list').addEventListener('click',e=>{const b=e.target.closest('.seg');if(b)select(b.dataset.id)});
