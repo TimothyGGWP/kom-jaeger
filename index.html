@@ -343,25 +343,35 @@ const OFFRX=/trail|gravel|schotter|wald|forst|mtb|single|downhill|bikepark|feldw
 const OFFT=new Set(['MountainBikeRide','GravelRide','EMountainBikeRide','TrailRun']);
 function surfOf(o){return o.ovr||o.osm||(o.off>o.road?'off':o.road?'road':OFFRX.test(o.name||'')?'off':null)}
 /* Untergrund aus OpenStreetMap: Wege entlang der Segmentlinie, Belag/Wegtyp auszählen */
-const PAVED=/^(asphalt|paved|concrete|concrete:plates|paving_stones|chipseal|metal|wood)$/,UNPAVED=/^(unpaved|gravel|fine_gravel|compacted|dirt|earth|ground|grass|mud|sand|pebblestone|rock|woodchips|sett|cobblestone|unhewn_cobblestone)$/;
-const ROADHW=/^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|road|cycleway)(_link)?$/,OFFHW=/^(track|path|bridleway)$/;
+const PAVED=/^(asphalt|paved|concrete|concrete:plates|concrete:lanes|paving_stones|chipseal|metal|wood)$/,UNPAVED=/^(unpaved|gravel|fine_gravel|compacted|dirt|earth|ground|grass|grass_paver|mud|sand|pebblestone|rock|woodchips|sett|cobblestone|unhewn_cobblestone)$/;
+const ROADHW=/^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|road)(_link)?$/,OFFHW=/^(track|path|bridleway)$/,BADSMOOTH=/^(bad|very_bad|horrible|very_horrible|impassable)$/;
+function wayClass(t){const sf=t.surface||'',hw=t.highway||'';
+ if(UNPAVED.test(sf)||BADSMOOTH.test(t.smoothness||'')||(t.tracktype&&t.tracktype!=='grade1')||t.mtb_scale)return 'off';
+ if(PAVED.test(sf))return 'road';
+ if(OFFHW.test(hw))return 'off';          // track/path ohne Belag = Offroad
+ if(ROADHW.test(hw))return 'road';
+ return null}                              // cycleway/footway ohne Belag: unklar
+function distSeg(p,a,b){const k=Math.cos(rad(p[0])),ax=(a[1]-p[1])*k,ay=a[0]-p[0],bx=(b[1]-p[1])*k,by=b[0]-p[0],dx=bx-ax,dy=by-ay,L=dx*dx+dy*dy;
+ let t=L?-(ax*dx+ay*dy)/L:0;t=Math.max(0,Math.min(1,t));const x=ax+t*dx,y=ay+t*dy;return Math.sqrt(x*x+y*y)}
 let osmBusy=false;
 async function classifyOSM(){
  if(osmBusy)return;osmBusy=true;
  try{
-  const db=LS.get('segdb',{});const todo=state.segs.filter(s=>s.poly&&db[s.id]&&db[s.id].osm===undefined&&!db[s.id].ovr);
+  const db=LS.get('segdb',{});const todo=state.segs.filter(s=>s.poly&&db[s.id]&&db[s.id].osmv!==2&&!db[s.id].ovr);
   let k=0;
   for(const s of todo){
    if(state.demo)break;
    status(`Prüfe Untergrund in OpenStreetMap … (${++k}/${todo.length})`);
    const pts=s.pts,step=Math.max(1,Math.ceil(pts.length/25)),sm=pts.filter((_,i)=>i%step===0).concat([pts[pts.length-1]]);
-   const q=`[out:json][timeout:25];way(around:12,${sm.map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join(',')})[highway];out tags;`;
+   const q=`[out:json][timeout:25];way(around:20,${sm.map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join(',')})[highway];out tags geom;`;
    let j;try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});if(!r.ok)throw 0;j=await r.json()}catch(e){status('OpenStreetMap gerade nicht erreichbar, Untergrund wird später geprüft.');break}
+   const ways=(j.elements||[]).filter(w=>w.geometry&&w.geometry.length>1).map(w=>({c:wayClass(w.tags||{}),g:w.geometry.map(n=>[n.lat,n.lon])}));
+   // je Messpunkt den nächstgelegenen Weg nehmen (nicht alle Wege in der Nähe zählen)
    let road=0,off=0;
-   for(const w of j.elements||[]){const t=w.tags||{},sf=t.surface||'',hw=t.highway||'';
-    if(UNPAVED.test(sf)||(t.tracktype&&t.tracktype!=='grade1'))off++;else if(PAVED.test(sf))road++;else if(OFFHW.test(hw))off++;else if(ROADHW.test(hw))road++}
+   for(const p of sm){let best=null,bd=1e9;for(const w of ways)for(let i=1;i<w.g.length;i++){const d=distSeg(p,w.g[i-1],w.g[i]);if(d<bd){bd=d;best=w}}
+    if(best&&best.c==='off')off++;else if(best&&best.c==='road')road++}
    const d2=LS.get('segdb',{});const o=d2[s.id];if(!o)continue;
-   o.osm=off>road?'off':road?'road':null;o.surf=surfOf(o);d2[s.id]=o;LS.set('segdb',d2);s.osm=o.osm;s.surf=o.surf;render();
+   const n=road+off;o.osm=n?(off/n>=0.35?'off':'road'):null;o.osmv=2;o.offShare=n?off/n:null;o.surf=surfOf(o);d2[s.id]=o;LS.set('segdb',d2);Object.assign(s,{osm:o.osm,osmv:2,offShare:o.offShare,surf:o.surf});render();
    await sleep(1100);
   }
  }finally{osmBusy=false}
@@ -546,7 +556,7 @@ function showDetail(s){
  <div class="axis"><span>jetzt</span><span>+24 h</span><span>+48 h</span><span>+72 h</span></div>
  <p class="small">Blasse Balken = Nacht. Tippe einen Balken, um diesen Zeitpunkt zu wählen.</p>
  ${best?`<p><b>Bestes Fenster:</b> ${esc(fmtHour(best.t))} mit ${fmtN(best.q*100)} % (${best.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(best.tail)*3.6)} km/h).</p>`:''}
- ${String(s.id).startsWith('d')?'':`<p class="small">Untergrund: <b>${s.surf==='off'?'Offroad':s.surf==='road'?'Straße':'unbekannt'}</b>${s.ovr?' (von dir gesetzt)':s.osm?' (aus OpenStreetMap-Wegdaten)':' (geschätzt aus deinen Fahrten bzw. dem Namen)'}</p>
+ ${String(s.id).startsWith('d')?'':`<p class="small">Untergrund: <b>${s.surf==='off'?'Offroad':s.surf==='road'?'Straße':'unbekannt'}</b>${s.ovr?' (von dir gesetzt)':s.osm?` (aus OpenStreetMap: ${s.offShare!=null?Math.round(s.offShare*100)+' % unbefestigt':'Wegdaten'})`:' (geschätzt aus deinen Fahrten bzw. dem Namen)'}</p>
  <div class="acts" style="justify-content:flex-start"><button class="btn" type="button" data-surf="road">Ist Straße</button><button class="btn" type="button" data-surf="off">Ist Offroad</button><button class="btn" type="button" id="bRef">KOM neu laden</button></div>`}
  ${String(s.id).startsWith('d')?'<p class="small">Demo-Segment, erfunden.</p>':`<p><a href="https://www.strava.com/segments/${encodeURIComponent(s.id)}" target="_blank" rel="noopener">Auf Strava öffnen</a></p>`}
  <p class="small">Schätzung: Physikmodell mit deinem Gewicht, FTP, Sitzposition, Rollwiderstand ${s.surf==='off'?'Schotter '+cfg.crrO:'Asphalt '+cfg.crrR} und Wind (10 m-Wind × ${WIND_H} für Fahrerhöhe), Steigung gleichmäßig angenommen. Ausdauer-Kurve: 96 % FTP + W′/Dauer.</p>`;
