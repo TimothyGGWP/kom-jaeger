@@ -408,14 +408,15 @@ function windBox(w){
  b.innerHTML=`<svg viewBox="-20 -20 40 40" aria-hidden="true"><circle r="19" fill="var(--bg)"/><g transform="rotate(${w.wd+180})"><path d="M0,-14 L7,6 L0,2 L-7,6Z" fill="var(--acc)"/></g></svg>
  <span><b>${fmtN(w.ws*3.6)} km/h</b> aus ${dirTxt(w.wd)}<br><span class="small">Böen ${fmtN(w.gust*3.6)} km/h · ${fmtN(w.temp)} °C</span></span>`;
 }
-function select(id){state.sel=id;render();const s=state.segs.find(x=>x.id==id);if(s){showDetail(s);map.fitBounds(L.polyline(s.pts).getBounds(),{padding:[60,60],maxZoom:16})}}
+function select(id){state.sel=id;render();const s=state.segs.find(x=>x.id==id);if(s){showDetail(s);const wide=innerWidth>820;map.fitBounds(L.polyline(s.pts).getBounds(),{paddingTopLeft:[60,80],paddingBottomRight:[wide?440:60,wide?60:innerHeight*0.75],maxZoom:16})}}
 function showDetail(s){
  const d=$('#detail');d.classList.add('open');
  const hi=state.hour,w=wxAt(s,hi),r=ratingOf(s,hi),tail=tailFor(s,w);
  const H=[];const n=Math.min(72,((wxCells[cellKey(...s.mid)]||{}).time||[]).length-(state.t0||0));
  for(let i=0;i<n;i++){const rr=ratingOf(s,i),ww=wxAt(s,i);H.push({i,q:rr?rr.q:null,need:rr?rr.need:null,tail:tailFor(s,ww),t:ww.t,day:(new Date(ww.t*1000).getHours()>=7&&new Date(ww.t*1000).getHours()<=19)})}
  const best=H.filter(h=>h.day&&h.q!=null).sort((a,b)=>b.q-a.q)[0];
- const maxQ=Math.max(1.2,...H.map(h=>h.q||0));
+ const qs=H.map(h=>h.q).filter(q=>q!=null),qMin=Math.min(...qs),qMax=Math.max(...qs),span=Math.max(qMax-qMin,0.02);
+ const bh=q=>q==null?2:15+85*(q-qMin)/span;
  const prReq=s.prT&&s.komT?null:null;
  d.innerHTML=`<button class="x" type="button" id="dx" aria-label="Schließen">×</button>
  <h2>${esc(s.name)}</h2>
@@ -430,7 +431,8 @@ function showDetail(s){
  ${r?`<p>Deine geschätzte Bestzeit bei diesem Wind: <b>${fmtT(myT(s,w))}</b> (KOM ${esc(s.kom)}).</p>`:''}
  ${s.prT&&s.komT?`<p class="small">Deine PR liegt ${fmtN((s.prT/s.komT-1)*100)} % hinter dem KOM.</p>`:''}
  <h3 style="margin:16px 0 0;font-size:16px">KOM-Chance über die nächsten 3 Tage</h3>
- <div class="hours">${H.map(h=>`<div title="${esc(fmtHour(h.t))}: ${h.q?fmtN(h.q*100)+' %':'–'}, ${h.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(h.tail)*3.6)} km/h" data-h="${h.i}" class="${h.i===hi?'cur':''}" style="height:${h.q?Math.max(4,h.q/maxQ*100):2}%;background:${colQ(h.q)};opacity:${h.day?1:.35}"></div>`).join('')}</div>
+ <div class="hours">${H.map(h=>`<div title="${esc(fmtHour(h.t))}: ${h.q?fmtN(h.q*100)+' %':'–'}, ${h.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(h.tail)*3.6)} km/h" data-h="${h.i}" class="${h.i===hi?'cur':''}" style="height:${bh(h.q)}%;background:${colQ(h.q)};opacity:${h.day?1:.35}"></div>`).join('')}</div>
+ <div class="axis small" style="justify-content:flex-start">Balkenhöhe relativ: ${fmtN(qMin*100)} % bis ${fmtN(qMax*100)} %</div>
  <div class="axis"><span>jetzt</span><span>+24 h</span><span>+48 h</span><span>+72 h</span></div>
  <p class="small">Blasse Balken = Nacht. Tippe einen Balken, um diesen Zeitpunkt zu wählen.</p>
  ${best?`<p><b>Bestes Fenster:</b> ${esc(fmtHour(best.t))} mit ${fmtN(best.q*100)} % (${best.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(best.tail)*3.6)} km/h).</p>`:''}
