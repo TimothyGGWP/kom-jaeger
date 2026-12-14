@@ -183,15 +183,17 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
   <div class="row">
    <label>Position<select id="cda">
     <option value="0.40">Oberlenker (CdA 0,40)</option>
+    <option value="0.36">Hoods, Arme gestreckt (CdA 0,36)</option>
     <option value="0.32" selected>Unterlenker (CdA 0,32)</option>
+    <option value="0.29">Aero-Hoods, Unterarme waagerecht (CdA 0,29)</option>
     <option value="0.25">Zeitfahren (CdA 0,25)</option>
    </select></label>
-   <label>Belag<select id="crr">
-    <option value="0.004">Guter Asphalt</option>
-    <option value="0.006">Rauer Asphalt</option>
-    <option value="0.010">Schotter</option>
-   </select></label>
   </div>
+  <div class="row">
+   <label>Rollwiderstand Straße (rauer Asphalt)<input type="number" id="crrR" value="0.006" step="any"></label>
+   <label>Rollwiderstand Offroad (grober Schotter)<input type="number" id="crrO" value="0.015" step="any"></label>
+  </div>
+  <p class="small" style="margin:0">Wird je Segment automatisch nach Untergrund gewählt. Unbekannter Untergrund zählt als Straße.</p>
   <div class="acts">
    <button class="btn" value="cancel" type="submit">Abbrechen</button>
    <button class="btn pri" value="save" type="submit">Speichern</button>
@@ -207,8 +209,8 @@ const LS={get(k,d){try{const v=localStorage.getItem('kj_'+k);return v==null?d:JS
 const num=(v,d=0)=>{const n=parseFloat(String(v??'').replace(',','.'));return isFinite(n)?n:d};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const state={segs:[],sel:null,hour:0,wx:null,demo:false};
-let cfg=Object.assign({cid:'',csec:'',ftp:250,kg:75,bike:9,wp:18,cda:0.32,crr:0.004},LS.get('cfg',{}));
-for(const k of ['ftp','kg','bike','wp','cda','crr'])cfg[k]=num(cfg[k],{ftp:250,kg:75,bike:9,wp:18,cda:0.32,crr:0.004}[k]);
+let cfg=Object.assign({cid:'',csec:'',ftp:250,kg:75,bike:9,wp:18,cda:0.32,crrR:0.006,crrO:0.015},LS.get('cfg',{}));
+for(const k of ['ftp','kg','bike','wp','cda','crrR','crrO'])cfg[k]=num(cfg[k],{ftp:250,kg:75,bike:9,wp:18,cda:0.32,crrR:0.006,crrO:0.015}[k]);
 let tok=LS.get('tok',null);
 
 /* ---------- Karte ---------- */
@@ -243,7 +245,7 @@ function powerFor(seg,T,w){ // benötigte Leistung (W) für Zeit T bei Wind w={w
  let aero=0,L=0;
  for(const p of seg.parts){const hw=w?w.ws*WIND_H*Math.cos(rad(w.wd-p.b)):0;const va=v+hw;aero+=p.l*0.5*rho*cfg.cda*va*Math.abs(va)*v;L+=p.l}
  aero/=L;
- const crr=seg.surf==='off'?Math.max(cfg.crr,0.012):cfg.crr;
+ const crr=seg.surf==='off'?cfg.crrO:cfg.crrR;
  const grav=m*g*v*(Math.sin(th)+crr*Math.cos(th));
  return Math.max(0,(grav+aero)/0.97);
 }
@@ -547,7 +549,7 @@ function showDetail(s){
  ${String(s.id).startsWith('d')?'':`<p class="small">Untergrund: <b>${s.surf==='off'?'Offroad':s.surf==='road'?'Straße':'unbekannt'}</b>${s.ovr?' (von dir gesetzt)':s.osm?' (aus OpenStreetMap-Wegdaten)':' (geschätzt aus deinen Fahrten bzw. dem Namen)'}</p>
  <div class="acts" style="justify-content:flex-start"><button class="btn" type="button" data-surf="road">Ist Straße</button><button class="btn" type="button" data-surf="off">Ist Offroad</button><button class="btn" type="button" id="bRef">KOM neu laden</button></div>`}
  ${String(s.id).startsWith('d')?'<p class="small">Demo-Segment, erfunden.</p>':`<p><a href="https://www.strava.com/segments/${encodeURIComponent(s.id)}" target="_blank" rel="noopener">Auf Strava öffnen</a></p>`}
- <p class="small">Schätzung: Physikmodell mit deinem Gewicht, FTP, Sitzposition und Wind (10 m-Wind × ${WIND_H} für Fahrerhöhe), Steigung gleichmäßig angenommen. Ausdauer-Kurve: 96 % FTP + W′/Dauer.</p>`;
+ <p class="small">Schätzung: Physikmodell mit deinem Gewicht, FTP, Sitzposition, Rollwiderstand ${s.surf==='off'?'Schotter '+cfg.crrO:'Asphalt '+cfg.crrR} und Wind (10 m-Wind × ${WIND_H} für Fahrerhöhe), Steigung gleichmäßig angenommen. Ausdauer-Kurve: 96 % FTP + W′/Dauer.</p>`;
  $('#dx').onclick=()=>{d.classList.remove('open');state.sel=null;render()};
  d.querySelectorAll('.hours div').forEach(el=>el.onclick=()=>{setHour(+el.dataset.h)});
  d.querySelectorAll('[data-surf]').forEach(el=>el.onclick=()=>{const db=LS.get('segdb',{}),o=db[s.id];if(!o)return;o.ovr=el.dataset.surf;o.surf=surfOf(o);LS.set('segdb',db);s.ovr=o.ovr;s.surf=o.surf;render();showDetail(s)});
@@ -556,7 +558,7 @@ function showDetail(s){
 function setHour(h){state.hour=h;$('#hour').value=h;render();const s=state.segs.find(x=>x.id==state.sel);if(s)showDetail(s)}
 
 /* ---------- Einstellungen ---------- */
-const fields=['cid','csec','ftp','kg','bike','wp','cda','crr'];
+const fields=['cid','csec','ftp','kg','bike','wp','cda','crrR','crrO'];
 function openSettings(how){fields.forEach(f=>$('#'+f).value=cfg[f]??'');$('#howto').open=!!how||!cfg.cid;$('#dlg').showModal()}
 $('#dlg').addEventListener('close',()=>{
  if($('#dlg').returnValue!=='save')return;
