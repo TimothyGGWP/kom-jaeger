@@ -333,7 +333,32 @@ const isRide=t=>/Ride$/.test(t||'')&&t!=='VirtualRide',isRun=t=>/Run$/.test(t||'
 function line(a,b){const o=[];for(let k=0;k<=6;k++)o.push([a[0]+(b[0]-a[0])*k/6,a[1]+(b[1]-a[1])*k/6]);return o}
 const OFFRX=/trail|gravel|schotter|wald|forst|mtb|single|downhill|bikepark|feldweg|waldweg|flow|enduro/i;
 const OFFT=new Set(['MountainBikeRide','GravelRide','EMountainBikeRide','TrailRun']);
-function surfOf(o){return o.ovr||(o.off>o.road?'off':o.road?'road':OFFRX.test(o.name||'')?'off':null)}
+function surfOf(o){return o.ovr||o.osm||(o.off>o.road?'off':o.road?'road':OFFRX.test(o.name||'')?'off':null)}
+/* Untergrund aus OpenStreetMap: Wege entlang der Segmentlinie, Belag/Wegtyp auszählen */
+const PAVED=/^(asphalt|paved|concrete|concrete:plates|paving_stones|chipseal|metal|wood)$/,UNPAVED=/^(unpaved|gravel|fine_gravel|compacted|dirt|earth|ground|grass|mud|sand|pebblestone|rock|woodchips|sett|cobblestone|unhewn_cobblestone)$/;
+const ROADHW=/^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|road|cycleway)(_link)?$/,OFFHW=/^(track|path|bridleway)$/;
+let osmBusy=false;
+async function classifyOSM(){
+ if(osmBusy)return;osmBusy=true;
+ try{
+  const db=LS.get('segdb',{});const todo=state.segs.filter(s=>s.poly&&db[s.id]&&db[s.id].osm===undefined&&!db[s.id].ovr);
+  let k=0;
+  for(const s of todo){
+   if(state.demo)break;
+   status(`Prüfe Untergrund in OpenStreetMap … (${++k}/${todo.length})`);
+   const pts=s.pts,step=Math.max(1,Math.ceil(pts.length/25)),sm=pts.filter((_,i)=>i%step===0).concat([pts[pts.length-1]]);
+   const q=`[out:json][timeout:25];way(around:12,${sm.map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join(',')})[highway];out tags;`;
+   let j;try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});if(!r.ok)throw 0;j=await r.json()}catch(e){status('OpenStreetMap gerade nicht erreichbar, Untergrund wird später geprüft.');break}
+   let road=0,off=0;
+   for(const w of j.elements||[]){const t=w.tags||{},sf=t.surface||'',hw=t.highway||'';
+    if(UNPAVED.test(sf)||(t.tracktype&&t.tracktype!=='grade1'))off++;else if(PAVED.test(sf))road++;else if(OFFHW.test(hw))off++;else if(ROADHW.test(hw))road++}
+   const d2=LS.get('segdb',{});const o=d2[s.id];if(!o)continue;
+   o.osm=off>road?'off':road?'road':null;o.surf=surfOf(o);d2[s.id]=o;LS.set('segdb',d2);s.osm=o.osm;s.surf=o.surf;render();
+   await sleep(1100);
+  }
+ }finally{osmBusy=false}
+ status(`${state.segs.length} Segmente geladen.`);
+}
 function addSeg(db,g,pr,st){if(!g||!g.start_latlng||!g.end_latlng||g.private)return;const o=db[g.id]||{};
  Object.assign(o,{id:g.id,name:g.name,distance:g.distance,avg_grade:g.average_grade??g.avg_grade??0,elev_diff:(g.elevation_high-g.elevation_low)||o.elev_diff||0,start:g.start_latlng,end:g.end_latlng,type:g.activity_type||o.type});
  if(pr&&(!o.prT||pr<o.prT))o.prT=pr;
@@ -385,7 +410,7 @@ async function fetchDetails(){ // sichtbare & nahe Segmente zuerst, 4 Anfragen p
  let last=0;const flush=()=>{LS.set('segdb',db);render();const s=state.segs.find(x=>x.id==state.sel);if(s)showDetail(s)};
  async function worker(){while(todo.length&&!stop&&!state.demo){const s=todo.shift();try{await one(s);k++;status(`KOM-Zeiten: ${k} geladen, ${todo.length} offen …`);if(Date.now()-last>700){last=Date.now();flush()}}catch(e){stop=e;todo.unshift(s)}}}
  await Promise.all([worker(),worker(),worker(),worker()]);
- flush();
+ flush();classifyOSM();
  if(stop){status(stop.message==='BUDGET'?`Strava-Limit für diese 15 Minuten erreicht, ${todo.length} Segmente offen. Geht automatisch um ${scheduleResume(fetchDetails)} Uhr weiter (Seite offen lassen). Geladenes bleibt 30 Tage gespeichert.`:stop.message);return}
  status(`${state.segs.length} Segmente geladen.`);
 }
@@ -418,7 +443,7 @@ function filtered(){
  const hi=state.hour,ot=$('#onlyTail').checked,od=$('#onlyDo').checked;
  let arr=state.segs.map(s=>({s,r:ratingOf(s,hi),tail:tailFor(s,wxAt(s,hi))}))
   .filter(o=>o.s.avg_grade>=gMin&&o.s.avg_grade<=gMax&&o.s.distance>=dMin&&o.s.distance<=dMax)
-  .filter(o=>sf==='all'||!o.s.surf||o.s.surf===sf).filter(o=>!ot||o.tail>0.5).filter(o=>!od||(o.r&&o.r.q>=0.95));
+  .filter(o=>sf==='all'||o.s.surf===sf).filter(o=>!ot||o.tail>0.5).filter(o=>!od||(o.r&&o.r.q>=0.95));
  const k=$('#sort').value;
  arr.sort((a,b)=>k=='chance'?(b.r?b.r.q:-1)-(a.r?a.r.q:-1):k=='tail'?b.tail-a.tail:k=='grade'?b.s.avg_grade-a.s.avg_grade:a.s.distance-b.s.distance);
  return arr;
@@ -438,7 +463,8 @@ function render(){
  }
  const L_=$('#list');
  if(!state.segs.length){L_.innerHTML=`<div class="empty"><b>Noch keine Segmente.</b><br>${tok?'Tippe auf „Meine Segmente laden“. Ich hole deine gesternten Segmente und alle Segmente aus deinen letzten Fahrten. Tipp: Segmente, die du jagen willst, auf Strava mit Stern markieren.':'Verbinde Strava, um deine Segmente zu laden. Ohne Verbindung zeigt „Demo zeigen“ erfundene Segmente mit echtem Wind.'}</div>`;return}
- if(!arr.length){L_.innerHTML='<div class="empty">Kein Segment passt zu den Filtern.</div>';return}
+ const unk=$('#surf').value!=='all'?state.segs.filter(x=>!x.surf).length:0;
+ if(!arr.length){L_.innerHTML='<div class="empty">Kein Segment passt zu den Filtern.'+(unk?` ${unk} Segmente mit noch unbekanntem Untergrund sind ausgeblendet.`:'')+'</div>';return}
  L_.innerHTML=arr.map(o=>{const s=o.s,q=o.r&&o.r.q;
   return `<button class="seg${state.sel===s.id?' on':''}" data-id="${esc(s.id)}" type="button">
    <span class="bar" style="background:${colQ(q)}"></span>
@@ -478,7 +504,7 @@ function showDetail(s){
  <div class="axis"><span>jetzt</span><span>+24 h</span><span>+48 h</span><span>+72 h</span></div>
  <p class="small">Blasse Balken = Nacht. Tippe einen Balken, um diesen Zeitpunkt zu wählen.</p>
  ${best?`<p><b>Bestes Fenster:</b> ${esc(fmtHour(best.t))} mit ${fmtN(best.q*100)} % (${best.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(best.tail)*3.6)} km/h).</p>`:''}
- ${String(s.id).startsWith('d')?'':`<p class="small">Untergrund: <b>${s.surf==='off'?'Offroad':s.surf==='road'?'Straße':'unbekannt'}</b>${s.ovr?' (von dir gesetzt)':' (geschätzt aus deinen Fahrten: Rennrad/Gravel/MTB, sonst aus dem Namen)'}</p>
+ ${String(s.id).startsWith('d')?'':`<p class="small">Untergrund: <b>${s.surf==='off'?'Offroad':s.surf==='road'?'Straße':'unbekannt'}</b>${s.ovr?' (von dir gesetzt)':s.osm?' (aus OpenStreetMap-Wegdaten)':' (geschätzt aus deinen Fahrten bzw. dem Namen)'}</p>
  <div class="acts" style="justify-content:flex-start"><button class="btn" type="button" data-surf="road">Ist Straße</button><button class="btn" type="button" data-surf="off">Ist Offroad</button><button class="btn" type="button" id="bRef">KOM neu laden</button></div>`}
  ${String(s.id).startsWith('d')?'<p class="small">Demo-Segment, erfunden.</p>':`<p><a href="https://www.strava.com/segments/${encodeURIComponent(s.id)}" target="_blank" rel="noopener">Auf Strava öffnen</a></p>`}
  <p class="small">Schätzung: Physikmodell mit deinem Gewicht, FTP, Sitzposition und Wind (10 m-Wind × ${WIND_H} für Fahrerhöhe), Steigung gleichmäßig angenommen. Ausdauer-Kurve: 96 % FTP + W′/Dauer.</p>`;
@@ -510,7 +536,7 @@ $('#hour').addEventListener('input',e=>setHour(+e.target.value));
 $('#list').addEventListener('click',e=>{const b=e.target.closest('.seg');if(b)select(b.dataset.id)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#detail').classList.contains('open'))$('#dx').click()});
 
-showWho();render();handleReturn().then(()=>{if(tok&&!tok.ath)loadAthlete();if(tok){const db=LS.get('segdb',{});if(Object.keys(db).length){state.segs=segsFromDb(db);afterLoad()}}});
+showWho();render();handleReturn().then(()=>{if(tok&&!tok.ath)loadAthlete();if(tok){const db=LS.get('segdb',{});if(Object.keys(db).length){state.segs=segsFromDb(db);afterLoad().then(classifyOSM)}}});
 }
 </script>
 </body>
