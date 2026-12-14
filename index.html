@@ -234,6 +234,8 @@ function powerFor(seg,T,w){ // benötigte Leistung (W) für Zeit T bei Wind w={w
  const grav=m*g*v*(Math.sin(th)+cfg.crr*Math.cos(th));
  return Math.max(0,(grav+aero)/0.97);
 }
+function solveT(seg,P,w){let lo=seg.distance/40,hi=seg.distance/0.8;for(let k=0;k<50;k++){const m=(lo+hi)/2;if(powerFor(seg,m,w)>P)lo=m;else hi=m}return (lo+hi)/2}
+function myT(seg,w){let T=seg.distance/8;for(let k=0;k<6;k++)T=solveT(seg,avail(T),w);return T}
 function tailFor(seg,w){if(!w)return 0;let s=0,L=0;for(const p of seg.parts){s+=-w.ws*Math.cos(rad(w.wd-p.b))*p.l;L+=p.l}return s/L} // + = Rückenwind (m/s, 10 m)
 function avail(T){const cp=cfg.ftp*0.96;return cp+cfg.wp*1000/Math.max(T,20)}
 function ratingOf(seg,hi){
@@ -354,8 +356,8 @@ function demo(){
  state.segs=names.map((n,i)=>{const len=300+rnd(i,1)*5500,gr=i%3==1?rnd(i,2)*1.2-0.4:1+rnd(i,2)*8,br=rnd(i,3)*360;
   const st=[c.lat+(rnd(i,4)-.5)*.12,c.lng+(rnd(i,5)-.5)*.18],pts=[st];let p=st;
   for(let k=1;k<=12;k++){const b=rad(br+Math.sin(k+i)*25),d=len/12;p=[p[0]+d*Math.cos(b)/111320,p[1]+d*Math.sin(b)/(111320*Math.cos(rad(p[0])))];pts.push(p)}
-  const m=82,v0=gr>2?(380/(m*9.81*gr/100))*0.95:13.4;const komT=len/v0;
-  return mkSeg({id:'d'+i,name:n,distance:len,avg_grade:+gr.toFixed(1),elev_diff:len*gr/100,pts,komT,kom:fmtT(komT),prT:komT*(1.08+rnd(i,6)*.25),efforts:Math.round(200+rnd(i,7)*5000)})});
+  const sg=mkSeg({id:'d'+i,name:n,distance:len,avg_grade:+gr.toFixed(1),elev_diff:len*gr/100,pts,efforts:Math.round(200+rnd(i,7)*5000)});
+  sg.komT=myT(sg,null)*(0.85+rnd(i,6)*0.25);sg.kom=fmtT(sg.komT);sg.prT=sg.komT*(1.05+rnd(i,8)*.2);return sg});
  state.demo=true;
  afterLoad().then(()=>status('Demo mit erfundenen Segmenten, Wind ist echt. Verbinde Strava für echte Segmente.'));
 }
@@ -425,6 +427,7 @@ function showDetail(s){
   <div class="kpi"><span>Deine PR</span><b>${fmtT(s.prT)}</b></div>
   <div class="kpi"><span>${tail>=0?'Rückenwind':'Gegenwind'}</span><b>${fmtN(Math.abs(tail)*3.6)} km/h</b></div>
  </div>
+ ${r?`<p>Deine geschätzte Bestzeit bei diesem Wind: <b>${fmtT(myT(s,w))}</b> (KOM ${esc(s.kom)}).</p>`:''}
  ${s.prT&&s.komT?`<p class="small">Deine PR liegt ${fmtN((s.prT/s.komT-1)*100)} % hinter dem KOM.</p>`:''}
  <h3 style="margin:16px 0 0;font-size:16px">KOM-Chance über die nächsten 3 Tage</h3>
  <div class="hours">${H.map(h=>`<div title="${esc(fmtHour(h.t))}: ${h.q?fmtN(h.q*100)+' %':'–'}, ${h.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(h.tail)*3.6)} km/h" data-h="${h.i}" class="${h.i===hi?'cur':''}" style="height:${h.q?Math.max(4,h.q/maxQ*100):2}%;background:${colQ(h.q)};opacity:${h.day?1:.35}"></div>`).join('')}</div>
