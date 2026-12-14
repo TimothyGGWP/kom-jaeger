@@ -35,7 +35,11 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gri
 #fBox:not([open]) .fsum::after{content:"(eingeklappt, Liste hat mehr Platz)";font-weight:400;font-size:13px;color:var(--mute)}
 .status{position:sticky;top:0;z-index:2;background:var(--panel)}
 #map{min-height:300px}
-.filters{padding:14px 16px;border-bottom:1px solid var(--line);display:grid;gap:10px}
+.filters{padding:8px 12px;border-bottom:1px solid var(--line);display:grid;gap:6px}
+.filters label{font-size:12px;gap:2px}
+.filters input[type=number],.filters select,.filters #addSeg{min-height:36px!important;padding:4px 8px!important}
+.filters .btn{min-height:36px;padding:6px 12px}
+.filters .toggles{gap:4px 12px}
 .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 label{font-size:13px;color:var(--mute);display:grid;gap:4px}
 input[type=number],select{min-height:44px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg)}
@@ -114,13 +118,11 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
  <aside id="side">
   <details id="fBox" open><summary class="fsum">Filter</summary>
   <div class="filters">
-   <div class="row">
-    <label>Steigung min (%)<input type="number" id="gMin" value="-2" step="0.5"></label>
-    <label>Steigung max (%)<input type="number" id="gMax" value="20" step="0.5"></label>
-   </div>
-   <div class="row">
-    <label>Länge min (km)<input type="number" id="dMin" value="0.2" step="0.1" min="0"></label>
-    <label>Länge max (km)<input type="number" id="dMax" value="20" step="0.1" min="0"></label>
+   <div class="row" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:6px">
+    <label>Steig. min %<input type="number" id="gMin" value="-2" step="0.5"></label>
+    <label>Steig. max %<input type="number" id="gMax" value="20" step="0.5"></label>
+    <label>Länge min km<input type="number" id="dMin" value="0.2" step="0.1" min="0"></label>
+    <label>Länge max km<input type="number" id="dMax" value="20" step="0.1" min="0"></label>
    </div>
    <div class="row">
     <label>Sortieren nach<select id="sort">
@@ -136,7 +138,7 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
     <label>Fahrten aus Zeitraum<select id="range"><option value="0">alle</option><option value="365">letzte 12 Monate</option><option value="90">letzte 3 Monate</option></select></label>
    </div>
    <form id="fAdd" class="row" style="grid-template-columns:minmax(0,1fr) auto;align-items:end">
-    <label>Segment hinzufügen (Strava-Link oder ID)<input id="addSeg" inputmode="url" placeholder="strava.com/segments/123…" style="min-height:44px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg)"></label>
+    <label>Segment hinzufügen (Link oder ID)<input id="addSeg" inputmode="url" placeholder="strava.com/segments/123…" style="min-height:44px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg)"></label>
     <button class="btn" type="submit">Hinzufügen</button>
    </form>
    <div>
@@ -651,7 +653,7 @@ $('#bSet').onclick=()=>openSettings(false);
 $('#bReread').onclick=()=>{LS.set('actsDone',[]);LS.set('routesDone',[]);LS.set('actIdx',{});LS.set('actIdxFull',false);LS.set('actIdxPage',1);LS.set('actIdxTop',0);$('#rrTxt').textContent='Erledigt. Schließe die Einstellungen und tippe „In diesem Bereich suchen“.'};
 $('#bConn').onclick=()=>{if(tok){tok=null;LS.set('tok',null);showWho();render();status('Strava getrennt.')}else connect()};
 $('#bSearch').onclick=()=>search(false);
-$('#fBox').open=LS.get('fOpen',true);$('#fBox').addEventListener('toggle',()=>LS.set('fOpen',$('#fBox').open));
+$('#fBox').open=LS.get('fOpen',innerHeight>=820);$('#fBox').addEventListener('toggle',()=>LS.set('fOpen',$('#fBox').open));
 $('#fAdd').addEventListener('submit',e=>{e.preventDefault();addById($('#addSeg').value)});
 $('#range').value=[0,90,365].includes(+LS.get('range',0))?String(+LS.get('range',0)):'0';
 $('#fPlace').addEventListener('submit',async e=>{e.preventDefault();const q=$('#place').value.trim();if(!q)return;status('Suche Ort …');try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q));const j=await r.json();if(!j.length){status('Ort nicht gefunden.');return}map.setView([+j[0].lat,+j[0].lon],13);status('')}catch(err){status('Ortssuche nicht erreichbar.')}});
