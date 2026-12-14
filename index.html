@@ -195,6 +195,7 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
    <label>Rollwiderstand Offroad (grober Schotter)<input type="number" id="crrO" value="0.015" step="0.001"></label>
   </div>
   <div id="bikes"></div>
+  <div class="acts" style="justify-content:flex-start"><button class="btn" type="button" id="bReread">Alle Fahrten neu einlesen</button><span class="small" id="rrTxt">Nötig, damit ältere Fahrten Wattwerte und Rad-Zuordnung bekommen. Kostet Strava-Anfragen, läuft im Hintergrund.</span></div>
   <p class="small" style="margin:0">Wird je Segment automatisch nach Untergrund gewählt. Unbekannter Untergrund zählt als Straße.</p>
   <div class="acts">
    <button class="btn" value="cancel" type="submit">Abbrechen</button>
@@ -403,9 +404,10 @@ async function classifyOSM(){
  }finally{osmBusy=false}
  status(`${state.segs.length} Segmente geladen.`);
 }
-function addSeg(db,g,pr,st){if(!g||!g.start_latlng||!g.end_latlng||g.private)return;const o=db[g.id]||{};
+function addSeg(db,g,pr,st,eff){if(!g||!g.start_latlng||!g.end_latlng||g.private)return;const o=db[g.id]||{};
  Object.assign(o,{id:g.id,name:g.name,distance:g.distance,avg_grade:g.average_grade??g.avg_grade??0,elev_diff:(g.elevation_high-g.elevation_low)||o.elev_diff||0,start:g.start_latlng,end:g.end_latlng,type:g.activity_type||o.type});
  if(pr&&(!o.prT||pr<o.prT))o.prT=pr;
+ if(eff&&eff.average_watts&&(!o.best||eff.elapsed_time<o.best.t))o.best={t:eff.elapsed_time,w:Math.round(eff.average_watts),dev:!!eff.device_watts,hr:eff.average_heartrate?Math.round(eff.average_heartrate):null,d:eff.start_date_local};
  if(st){o.acts=o.acts||[];if(!o.acts.includes(st.id)){o.acts.push(st.id);if(OFFT.has(st.t))o.off=(o.off||0)+1;else o.road=(o.road||0)+1}}
  o.surf=surfOf(o);db[g.id]=o}
 function segsFromDb(db){const want=$('#atype').value=='riding'?'Ride':'Run';
@@ -436,7 +438,7 @@ async function search(auto){
     if(left()<25){more=true;throw new Error('BUDGET')} // Rest des Limits für KOM-Zeiten lassen
     status(`Lese Segmente aus „${a.name}“ (${new Date(a.start_date).toLocaleDateString('de-DE')}) …`);
     const d=await capi(`/activities/${a.id}?include_all_efforts=true`);
-    for(const e of d.segment_efforts||[])addSeg(db,e.segment,e.elapsed_time,{id:a.id,t:a.sport_type||a.type});
+    for(const e of d.segment_efforts||[])addSeg(db,e.segment,e.elapsed_time,{id:a.id,t:a.sport_type||a.type},e);
     done.add(a.id);n++;save();
    }
    page++;if(!days&&page>6)break;
@@ -575,9 +577,11 @@ function showDetail(s){
   <div class="kpi"><span>KOM</span><b>${esc(s.kom||'–')}</b></div>
   <div class="kpi"><span>KOM-Schnitt</span><b>${s.komT?fmtN(s.distance/s.komT*3.6,1)+' km/h':'–'}</b></div>
   <div class="kpi"><span>Deine PR</span><b>${fmtT(s.prT)}</b>${s.prT?`<span>${fmtN(s.distance/s.prT*3.6,1)} km/h</span>`:''}</div>
+  <div class="kpi"><span>Leistung bei PR</span>${s.best?`<b>${fmtN(s.best.w)} W</b><span>${fmtN(s.best.w/cfg.kg,1)} W/kg · ${s.best.dev?'Wattmesser':'von Strava geschätzt'}${s.best.hr?' · Ø '+s.best.hr+' bpm':''}</span>`:s.prT?`<b>≈ ${fmtN(powerFor(s,s.prT,null))} W</b><span>berechnet, ohne Wind</span>`:'<b>–</b>'}</div>
   <div class="kpi"><span>${tail>=0?'Rückenwind':'Gegenwind'}</span><b>${fmtN(Math.abs(tail)*3.6)} km/h</b></div>
  </div>
  ${r?`<p>Deine geschätzte Bestzeit bei diesem Wind: <b>${fmtT(myT(s,w))}</b> (${fmtN(s.distance/myT(s,w)*3.6,1)} km/h) (KOM ${esc(s.kom)}).</p>`:''}
+ ${s.best&&s.prT&&s.best.t>s.prT+1?`<p class="small">Die Leistung stammt von deiner besten eingelesenen Fahrt (${fmtT(s.best.t)}), deine PR selbst ist aus einer älteren Fahrt.</p>`:''}
  ${s.prT&&s.komT?`<p class="small">Deine PR liegt ${fmtN((s.prT/s.komT-1)*100)} % hinter dem KOM.</p>`:''}
  <h3 style="margin:16px 0 0;font-size:16px">KOM-Chance über die nächsten 3 Tage</h3>
  <div class="hours">${H.map(h=>`<div title="${esc(fmtHour(h.t))}: ${h.q?fmtN(h.q*100)+' %':'–'}, ${h.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(h.tail)*3.6)} km/h" data-h="${h.i}" class="${h.i===hi?'cur':''}" style="height:${bh(h.q)}%;background:${colQ(h.q)};opacity:${h.day?1:.35}"></div>`).join('')}</div>
@@ -612,6 +616,7 @@ $('#dlg').addEventListener('close',()=>{
 
 /* ---------- Events ---------- */
 $('#bSet').onclick=()=>openSettings(false);
+$('#bReread').onclick=()=>{LS.set('actsDone',[]);$('#rrTxt').textContent='Erledigt. Schließe die Einstellungen und tippe „Meine Segmente laden“.'};
 $('#bConn').onclick=()=>{if(tok){tok=null;LS.set('tok',null);showWho();render();status('Strava getrennt.')}else connect()};
 $('#bSearch').onclick=()=>search(false);
 $('#fAdd').addEventListener('submit',e=>{e.preventDefault();addById($('#addSeg').value)});
