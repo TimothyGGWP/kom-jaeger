@@ -69,7 +69,7 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
 a{color:var(--acc)}
 #mapwrap{position:relative;min-height:0}
 #mapwrap #map{position:absolute;inset:0}
-.mapbtns{position:absolute;left:50%;transform:translateX(-50%);top:12px;z-index:450;display:flex;gap:8px}
+.mapbtns{position:absolute;left:50%;transform:translateX(-50%);top:12px;z-index:450;display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100% - 24px)}
 .mapbtns .btn{box-shadow:0 4px 16px rgba(0,0,0,.2)}
 .wind{position:absolute;left:12px;bottom:24px;z-index:450;background:var(--panel);border-radius:12px;padding:8px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 4px 16px rgba(0,0,0,.2);font-size:14px}
 .wind[hidden]{display:none}
@@ -136,6 +136,7 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
  <section id="mapwrap">
   <div id="map"></div>
   <div class="mapbtns">
+   <form id="fPlace" style="display:flex"><input id="place" placeholder="Ort suchen" aria-label="Ort suchen" style="min-height:44px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--panel);width:150px;box-shadow:0 4px 16px rgba(0,0,0,.2)"></form>
    <button class="btn" id="bLoc" type="button">Mein Standort</button>
    <button class="btn pri" id="bSearch" type="button">Segmente hier suchen</button>
   </div>
@@ -456,7 +457,8 @@ $('#dlg').addEventListener('close',()=>{
 $('#bSet').onclick=()=>openSettings(false);
 $('#bConn').onclick=()=>{if(tok){tok=null;LS.set('tok',null);showWho();render();status('Strava getrennt.')}else connect()};
 $('#bSearch').onclick=search;
-$('#bLoc').onclick=()=>{status('Suche Standort …');navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>{map.setView([p.coords.latitude,p.coords.longitude],13);status('')},()=>status('Standort nicht verfügbar. Verschiebe die Karte von Hand.'),{timeout:10000}):status('Standort nicht verfügbar.')};
+$('#fPlace').addEventListener('submit',async e=>{e.preventDefault();const q=$('#place').value.trim();if(!q)return;status('Suche Ort …');try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q));const j=await r.json();if(!j.length){status('Ort nicht gefunden.');return}map.setView([+j[0].lat,+j[0].lon],13);status('')}catch(err){status('Ortssuche nicht erreichbar.')}});
+$('#bLoc').onclick=()=>{status('Suche Standort …');navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>{map.setView([p.coords.latitude,p.coords.longitude],13);status('')},e=>status(e&&e.code===1?'Standort blockiert: Erlaube den Standort für diese Seite im Browser (Schloss-Symbol in der Adressleiste) oder suche oben einen Ort.':'Standort nicht verfügbar. Suche oben einen Ort oder verschiebe die Karte.'),{timeout:10000}):status('Standort nicht verfügbar.')};
 ['gMin','gMax','dMin','dMax','sort','onlyTail','onlyDo'].forEach(i=>$('#'+i).addEventListener('input',render));
 $('#hour').addEventListener('input',e=>setHour(+e.target.value));
 $('#list').addEventListener('click',e=>{const b=e.target.closest('.seg');if(b)select(b.dataset.id)});
