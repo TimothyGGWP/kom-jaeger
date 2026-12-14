@@ -72,6 +72,7 @@ a{color:var(--acc)}
 .mapbtns{position:absolute;left:50%;transform:translateX(-50%);top:12px;z-index:450;display:flex;gap:8px}
 .mapbtns .btn{box-shadow:0 4px 16px rgba(0,0,0,.2)}
 .wind{position:absolute;left:12px;bottom:24px;z-index:450;background:var(--panel);border-radius:12px;padding:8px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 4px 16px rgba(0,0,0,.2);font-size:14px}
+.wind[hidden]{display:none}
 .wind svg{width:34px;height:34px}
 dialog{border:0;border-radius:16px;padding:0;width:min(560px,calc(100% - 24px));background:var(--panel);color:var(--ink)}
 dialog::backdrop{background:rgba(5,15,30,.6)}
@@ -202,8 +203,8 @@ let tok=LS.get('tok',null);
 const view=LS.get('view',{c:[51.16,10.45],z:6});
 const map=L.map('map',{zoomControl:false}).setView(view.c,view.z);
 L.control.zoom({position:'bottomright'}).addTo(map);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',
- attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; <a href="https://carto.com/">CARTO</a> · Wetter: <a href="https://open-meteo.com/">Open-Meteo</a> · Segmente: Powered by Strava'}).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,
+ attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Wetter: <a href="https://open-meteo.com/">Open-Meteo</a> · Segmente: Powered by Strava'}).addTo(map);
 const layer=L.layerGroup().addTo(map);
 map.on('moveend',()=>LS.set('view',{c:[map.getCenter().lat,map.getCenter().lng],z:map.getZoom()}));
 
