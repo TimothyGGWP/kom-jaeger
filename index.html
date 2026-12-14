@@ -55,7 +55,7 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
 #detail.open{display:block}
 #detail h2{font-size:24px;line-height:1.1;margin:0 40px 6px 0;font-weight:800}
 .x{position:absolute;right:10px;top:10px;width:44px;height:44px;border-radius:50%;border:0;background:var(--bg);font-size:22px}
-.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0}
 .kpi{background:var(--bg);border-radius:12px;padding:10px}
 .kpi span{font-size:12px;color:var(--mute);display:block}
 .kpi b{font-size:20px;line-height:1.2}
@@ -573,10 +573,11 @@ function showDetail(s){
  ${r?`Für den KOM brauchst du etwa <b style="display:inline;font-size:inherit">${fmtN(r.need)} W</b> über ${fmtT(s.komT)}. Laut deinem Profil schaffst du über diese Dauer rund ${fmtN(r.have)} W.`:''}</div>
  <div class="kpis">
   <div class="kpi"><span>KOM</span><b>${esc(s.kom||'–')}</b></div>
-  <div class="kpi"><span>Deine PR</span><b>${fmtT(s.prT)}</b></div>
+  <div class="kpi"><span>KOM-Schnitt</span><b>${s.komT?fmtN(s.distance/s.komT*3.6,1)+' km/h':'–'}</b></div>
+  <div class="kpi"><span>Deine PR</span><b>${fmtT(s.prT)}</b>${s.prT?`<span>${fmtN(s.distance/s.prT*3.6,1)} km/h</span>`:''}</div>
   <div class="kpi"><span>${tail>=0?'Rückenwind':'Gegenwind'}</span><b>${fmtN(Math.abs(tail)*3.6)} km/h</b></div>
  </div>
- ${r?`<p>Deine geschätzte Bestzeit bei diesem Wind: <b>${fmtT(myT(s,w))}</b> (KOM ${esc(s.kom)}).</p>`:''}
+ ${r?`<p>Deine geschätzte Bestzeit bei diesem Wind: <b>${fmtT(myT(s,w))}</b> (${fmtN(s.distance/myT(s,w)*3.6,1)} km/h) (KOM ${esc(s.kom)}).</p>`:''}
  ${s.prT&&s.komT?`<p class="small">Deine PR liegt ${fmtN((s.prT/s.komT-1)*100)} % hinter dem KOM.</p>`:''}
  <h3 style="margin:16px 0 0;font-size:16px">KOM-Chance über die nächsten 3 Tage</h3>
  <div class="hours">${H.map(h=>`<div title="${esc(fmtHour(h.t))}: ${h.q?fmtN(h.q*100)+' %':'–'}, ${h.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(h.tail)*3.6)} km/h" data-h="${h.i}" class="${h.i===hi?'cur':''}" style="height:${bh(h.q)}%;background:${colQ(h.q)};opacity:${h.day?1:.35}"></div>`).join('')}</div>
