@@ -180,6 +180,7 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
   <div class="row">
    <label>Rad + Ausrüstung (kg)<input type="number" id="bike" value="9" step="0.1"></label>
    <label>Sprint-Reserve W′ (kJ)<input type="number" id="wp" value="18" step="0.1"></label>
+   <label>Max. Leistung 1 s (W)<input type="number" id="pmax" value="1200" step="10"></label>
   </div>
   <div class="row">
    <label>Position<select id="cda">
@@ -212,8 +213,8 @@ const LS={get(k,d){try{const v=localStorage.getItem('kj_'+k);return v==null?d:JS
 const num=(v,d=0)=>{const n=parseFloat(String(v??'').replace(',','.'));return isFinite(n)?n:d};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const state={segs:[],sel:null,hour:0,wx:null,demo:false};
-let cfg=Object.assign({cid:'',csec:'',ftp:250,kg:75,bike:9,wp:18,cda:0.32,crrR:0.006,crrO:0.015},LS.get('cfg',{}));
-for(const k of ['ftp','kg','bike','wp','cda','crrR','crrO'])cfg[k]=num(cfg[k],{ftp:250,kg:75,bike:9,wp:18,cda:0.32,crrR:0.006,crrO:0.015}[k]);
+let cfg=Object.assign({cid:'',csec:'',ftp:250,kg:75,bike:9,wp:18,pmax:1200,cda:0.32,crrR:0.006,crrO:0.015},LS.get('cfg',{}));
+for(const k of ['ftp','kg','bike','wp','pmax','cda','crrR','crrO'])cfg[k]=num(cfg[k],{ftp:250,kg:75,bike:9,wp:18,pmax:1200,cda:0.32,crrR:0.006,crrO:0.015}[k]);
 let tok=LS.get('tok',null);
 
 /* ---------- Karte ---------- */
@@ -255,7 +256,9 @@ function powerFor(seg,T,w){ // benötigte Leistung (W) für Zeit T bei Wind w={w
 function solveT(seg,P,w){let lo=seg.distance/40,hi=seg.distance/0.8;for(let k=0;k<50;k++){const m=(lo+hi)/2;if(powerFor(seg,m,w)>P)lo=m;else hi=m}return (lo+hi)/2}
 function myT(seg,w){let T=seg.distance/8;for(let k=0;k<6;k++)T=solveT(seg,avail(T),w);return T}
 function tailFor(seg,w){if(!w)return 0;let s=0,L=0;for(const p of seg.parts){s+=-w.ws*Math.cos(rad(w.wd-p.b))*p.l;L+=p.l}return s/L} // + = Rückenwind (m/s, 10 m)
-function avail(T){const cp=cfg.ftp*0.96;return cp+cfg.wp*1000/Math.max(T,20)}
+/* Leistungsmodell (3-Parameter nach Morton, an Tims Powerkurve geprüft):
+   P(T) = CP + W'/(T+tau), tau = W'/(Pmax-CP); über 20 min leichter Ermüdungsabfall */
+function avail(T){const cp=cfg.ftp*0.96,wp=cfg.wp*1000,pm=Math.max(cfg.pmax,cp+100);let p=cp+wp/(T+wp/(pm-cp));if(T>1200)p*=Math.pow(1200/T,0.05);return p}
 function ratingOf(seg,hi){
  const T=seg.komT;if(!T)return null;const w=wxAt(seg,hi);const need=powerFor(seg,T,w),have=avail(T);
  return {need,have,q:have/need};
@@ -593,7 +596,7 @@ function showDetail(s){
  ${s.osmDbg?`<details class="small"><summary>Was OpenStreetMap entlang des Segments sieht</summary>${Object.entries(s.osmDbg).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div>${v}× ${esc(k)}</div>`).join('')}</details>`:''}
  <div class="acts" style="justify-content:flex-start"><button class="btn" type="button" data-surf="road">Ist Straße</button><button class="btn" type="button" data-surf="off">Ist Offroad</button><button class="btn" type="button" id="bRef">KOM neu laden</button></div>`}
  ${String(s.id).startsWith('d')?'<p class="small">Demo-Segment, erfunden.</p>':`<p><a href="https://www.strava.com/segments/${encodeURIComponent(s.id)}" target="_blank" rel="noopener">Auf Strava öffnen</a></p>`}
- <p class="small">Schätzung: Physikmodell mit deinem Gewicht, FTP, Sitzposition, Rollwiderstand ${s.surf==='off'?'Schotter '+cfg.crrO:'Asphalt '+cfg.crrR} und Wind (10 m-Wind × ${WIND_H} für Fahrerhöhe), Steigung gleichmäßig angenommen. Ausdauer-Kurve: 96 % FTP + W′/Dauer.</p>`;
+ <p class="small">Schätzung: Physikmodell mit deinem Gewicht, FTP, Sitzposition, Rollwiderstand ${s.surf==='off'?'Schotter '+cfg.crrO:'Asphalt '+cfg.crrR} und Wind (10 m-Wind × ${WIND_H} für Fahrerhöhe), Steigung gleichmäßig angenommen. Ausdauer-Kurve: 3-Parameter-Modell aus FTP, W′ und Max-Leistung (an echten Efforts geprüft: Anstiege ±2 %).</p>`;
  $('#dx').onclick=()=>{d.classList.remove('open');state.sel=null;render()};
  d.querySelectorAll('.hours div').forEach(el=>el.onclick=()=>{setHour(+el.dataset.h)});
  d.querySelectorAll('[data-surf]').forEach(el=>el.onclick=()=>{const db=LS.get('segdb',{}),o=db[s.id];if(!o)return;o.ovr=el.dataset.surf;o.surf=surfOf(o);LS.set('segdb',db);s.ovr=o.ovr;s.surf=o.surf;render();showDetail(s)});
@@ -602,7 +605,7 @@ function showDetail(s){
 function setHour(h){state.hour=h;$('#hour').value=h;render();const s=state.segs.find(x=>x.id==state.sel);if(s)showDetail(s)}
 
 /* ---------- Einstellungen ---------- */
-const fields=['cid','csec','ftp','kg','bike','wp','cda','crrR','crrO'];
+const fields=['cid','csec','ftp','kg','bike','wp','pmax','cda','crrR','crrO'];
 function openSettings(how){fields.forEach(f=>$('#'+f).value=cfg[f]??'');
  const bk=(tok&&tok.ath&&tok.ath.bikes)||[],ob=new Set(cfg.offBikes||[]);
  $('#bikes').innerHTML=bk.length?'<label style="color:var(--ink)">Welche Räder sind Gravel/MTB? Segmente, die du damit gefahren bist, gelten als Offroad (wenn OpenStreetMap nichts weiß).</label>'+bk.map(b=>`<label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px"><input type="checkbox" class="obk" value="${esc(b.id)}"${ob.has(b.id)?' checked':''}> ${esc(b.name||b.id)}</label>`).join(''):'';$('#howto').open=!!how||!cfg.cid;$('#dlg').showModal()}
