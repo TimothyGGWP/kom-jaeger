@@ -137,6 +137,7 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
    <div class="toggles">
     <label><input type="checkbox" id="onlyTail"> nur Rückenwind</label>
     <label><input type="checkbox" id="onlyDo"> nur machbare</label>
+    <label><input type="checkbox" id="onlyView"> nur Kartenausschnitt</label>
    </div>
   </div>
   <div class="status" id="status"></div>
@@ -221,7 +222,7 @@ L.control.zoom({position:'bottomright'}).addTo(map);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,
  attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Wetter: <a href="https://open-meteo.com/">Open-Meteo</a> · Segmente: Powered by Strava'}).addTo(map);
 const layer=L.layerGroup().addTo(map);
-map.on('moveend',()=>LS.set('view',{c:[map.getCenter().lat,map.getCenter().lng],z:map.getZoom()}));
+map.on('moveend',()=>{LS.set('view',{c:[map.getCenter().lat,map.getCenter().lng],z:map.getZoom()});if($('#onlyView').checked&&state.sel==null)render()});
 
 /* ---------- Helfer ---------- */
 function decode(str){let i=0,lat=0,lng=0,out=[];while(i<str.length){for(const k of [0,1]){let b,s=0,r=0;do{b=str.charCodeAt(i++)-63;r|=(b&31)<<s;s+=5}while(b>=32);const d=(r&1)?~(r>>1):(r>>1);if(k)lng+=d;else lat+=d}out.push([lat/1e5,lng/1e5])}return out}
@@ -344,8 +345,16 @@ const OFFRX=/trail|gravel|schotter|wald|forst|mtb|single|downhill|bikepark|feldw
 const OFFT=new Set(['MountainBikeRide','GravelRide','EMountainBikeRide','TrailRun']);
 function bikeVote(o){const g=LS.get('actGear',{}),ob=new Set(cfg.offBikes||[]);if(!ob.size||!o.acts)return null;
  let off=0,n=0;for(const a of o.acts){const gid=g[a];if(gid===undefined)continue;n++;if(ob.has(gid))off++}return n?(off/n>=0.5?'off':'road'):null}
-function surfSrc(o){return o.ovr?'ovr':o.osm?'osm':bikeVote(o)?'bike':(o.off||o.road)?'type':OFFRX.test(o.name||'')?'name':null}
-function surfOf(o){const k=surfSrc(o);return k==='ovr'?o.ovr:k==='osm'?o.osm:k==='bike'?bikeVote(o):k==='type'?(o.off>o.road?'off':'road'):k==='name'?'off':null}
+/* Tempo-Signal: Wie viel W/kg bräuchte der KOM auf Asphalt? Ist das für ein umkämpftes Segment unrealistisch wenig, ist es vermutlich Offroad. */
+function komWkg(o){if(!o.komT||!o.distance||o.distance<300)return null;const v=o.distance/o.komT,th=Math.atan((o.avg_grade||0)/100),m=78;
+ const P=(m*9.81*v*(Math.sin(th)+0.005*Math.cos(th))+0.5*1.2*0.32*v**3)/0.97;return P/70}
+function tempoVote(o){const w=komWkg(o);if(w==null||(o.avg_grade||0)<-1.5||(o.efforts||0)<100)return null;
+ const exp=o.komT<300?5.5:o.komT<1200?4.5:4;return w<exp*0.6?'off':null}
+function surfSrc(o){if(o.ovr)return 'ovr';
+ if(o.osm==='off')return 'osm';if(o.osm==='road'&&!(o.offShare>=0.15&&tempoVote(o)))return 'osm';
+ if(bikeVote(o))return 'bike';if(o.off>o.road)return 'type';if(tempoVote(o))return 'tempo';if(o.road)return 'type';
+ return OFFRX.test(o.name||'')?'name':null}
+function surfOf(o){const k=surfSrc(o);return k==='ovr'?o.ovr:k==='osm'?o.osm:k==='bike'?bikeVote(o):k==='type'?(o.off>o.road?'off':'road'):k==='tempo'||k==='name'?'off':null}
 /* Untergrund aus OpenStreetMap: Wege entlang der Segmentlinie, Belag/Wegtyp auszählen */
 const PAVED=/^(asphalt|paved|concrete|concrete:plates|concrete:lanes|paving_stones|chipseal|metal|wood)$/,UNPAVED=/^(unpaved|gravel|fine_gravel|compacted|dirt|earth|ground|grass|grass_paver|mud|sand|pebblestone|rock|woodchips|sett|cobblestone|unhewn_cobblestone)$/;
 const ROADHW=/^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|road)(_link)?$/,OFFHW=/^(track|path|bridleway)$/,BADSMOOTH=/^(bad|very_bad|horrible|very_horrible|impassable)$/;
@@ -503,7 +512,7 @@ function filtered(){
  const hi=state.hour,ot=$('#onlyTail').checked,od=$('#onlyDo').checked;
  let arr=state.segs.map(s=>({s,r:ratingOf(s,hi),tail:tailFor(s,wxAt(s,hi))}))
   .filter(o=>o.s.avg_grade>=gMin&&o.s.avg_grade<=gMax&&o.s.distance>=dMin&&o.s.distance<=dMax)
-  .filter(o=>sf==='all'||o.s.surf===sf).filter(o=>!ot||o.tail>0.5).filter(o=>!od||(o.r&&o.r.q>=0.95));
+  .filter(o=>!$('#onlyView').checked||map.getBounds().contains(o.s.mid)).filter(o=>sf==='all'||o.s.surf===sf).filter(o=>!ot||o.tail>0.5).filter(o=>!od||(o.r&&o.r.q>=0.95));
  const k=$('#sort').value;
  arr.sort((a,b)=>k=='chance'?(b.r?b.r.q:-1)-(a.r?a.r.q:-1):k=='tail'?b.tail-a.tail:k=='grade'?b.s.avg_grade-a.s.avg_grade:a.s.distance-b.s.distance);
  return arr;
@@ -534,8 +543,9 @@ function render(){
  const L_=$('#list');
  if(!state.segs.length){L_.innerHTML=`<div class="empty"><b>Noch keine Segmente.</b><br>${tok?'Tippe auf „Meine Segmente laden“. Ich hole deine gesternten Segmente und alle Segmente aus deinen letzten Fahrten. Tipp: Segmente, die du jagen willst, auf Strava mit Stern markieren.':'Verbinde Strava, um deine Segmente zu laden. Ohne Verbindung zeigt „Demo zeigen“ erfundene Segmente mit echtem Wind.'}</div>`;return}
  const unk=$('#surf').value!=='all'?state.segs.filter(x=>!x.surf).length:0;
+ const bulk=state.demo||!arr.length?'':`<div class="empty" style="padding:10px 16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span>${arr.length} angezeigte markieren als</span><button class="btn" type="button" data-bulk="off">Offroad</button><button class="btn" type="button" data-bulk="road">Straße</button><button class="btn" type="button" data-bulk="">automatisch</button></div>`;
  if(!arr.length){L_.innerHTML='<div class="empty">Kein Segment passt zu den Filtern.'+(unk?` ${unk} Segmente mit noch unbekanntem Untergrund sind ausgeblendet.`:'')+'</div>';return}
- L_.innerHTML=arr.map(o=>{const s=o.s,q=o.r&&o.r.q;
+ L_.innerHTML=bulk+arr.map(o=>{const s=o.s,q=o.r&&o.r.q;
   return `<button class="seg${String(state.sel)===String(s.id)?' on':''}" data-id="${esc(s.id)}" type="button">
    <span class="bar" style="background:${colQ(q)}"></span>
    <span><h3>${esc(s.name)}</h3><span class="meta">${s.surf==='off'?'Offroad · ':''}${fmtKm(s.distance)} · ${fmtN(s.avg_grade,1)} % · KOM ${esc(s.kom||'…')} · ${o.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(o.tail),1)} m/s</span></span>
@@ -574,7 +584,7 @@ function showDetail(s){
  <div class="axis"><span>jetzt</span><span>+24 h</span><span>+48 h</span><span>+72 h</span></div>
  <p class="small">Blasse Balken = Nacht. Tippe einen Balken, um diesen Zeitpunkt zu wählen.</p>
  ${best?`<p><b>Bestes Fenster:</b> ${esc(fmtHour(best.t))} mit ${fmtN(best.q*100)} % (${best.tail>=0?'Rückenwind':'Gegenwind'} ${fmtN(Math.abs(best.tail)*3.6)} km/h).</p>`:''}
- ${String(s.id).startsWith('d')?'':`<p class="small">Untergrund: <b>${s.surf==='off'?'Offroad':s.surf==='road'?'Straße':'unbekannt'}</b>${({ovr:' (von dir gesetzt, bleibt so)',osm:` (OpenStreetMap: ${s.offShare!=null?Math.round(s.offShare*100)+' % unbefestigt':'Wegdaten'})`,bike:' (aus deinem Rad bei diesen Fahrten)',type:' (aus dem Fahrttyp Gravel/MTB vs. Rad)',name:' (aus dem Segmentnamen)'})[surfSrc(s)]||''}${s.osmv===3||s.ovr?'':state.osmFail?' · OpenStreetMap-Prüfung gerade nicht möglich':' · OpenStreetMap-Prüfung steht noch aus'}</p>
+ ${String(s.id).startsWith('d')?'':`<p class="small">Untergrund: <b>${s.surf==='off'?'Offroad':s.surf==='road'?'Straße':'unbekannt'}</b>${({ovr:' (von dir gesetzt, bleibt so)',osm:` (OpenStreetMap: ${s.offShare!=null?Math.round(s.offShare*100)+' % unbefestigt':'Wegdaten'})`,bike:' (aus deinem Rad bei diesen Fahrten)',tempo:` (KOM-Tempo: auf Asphalt wären nur ${fmtN(komWkg(s),1)} W/kg nötig, zu wenig für ein umkämpftes Segment)`,type:' (aus dem Fahrttyp Gravel/MTB vs. Rad)',name:' (aus dem Segmentnamen)'})[surfSrc(s)]||''}${s.osmv===3||s.ovr?'':state.osmFail?' · OpenStreetMap-Prüfung gerade nicht möglich':' · OpenStreetMap-Prüfung steht noch aus'}</p>
  ${s.osmDbg?`<details class="small"><summary>Was OpenStreetMap entlang des Segments sieht</summary>${Object.entries(s.osmDbg).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div>${v}× ${esc(k)}</div>`).join('')}</details>`:''}
  <div class="acts" style="justify-content:flex-start"><button class="btn" type="button" data-surf="road">Ist Straße</button><button class="btn" type="button" data-surf="off">Ist Offroad</button><button class="btn" type="button" id="bRef">KOM neu laden</button></div>`}
  ${String(s.id).startsWith('d')?'<p class="small">Demo-Segment, erfunden.</p>':`<p><a href="https://www.strava.com/segments/${encodeURIComponent(s.id)}" target="_blank" rel="noopener">Auf Strava öffnen</a></p>`}
@@ -607,10 +617,17 @@ $('#fAdd').addEventListener('submit',e=>{e.preventDefault();addById($('#addSeg')
 $('#range').value=String(LS.get('range',0));
 $('#fPlace').addEventListener('submit',async e=>{e.preventDefault();const q=$('#place').value.trim();if(!q)return;status('Suche Ort …');try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q));const j=await r.json();if(!j.length){status('Ort nicht gefunden.');return}map.setView([+j[0].lat,+j[0].lon],13);status('')}catch(err){status('Ortssuche nicht erreichbar.')}});
 $('#bLoc').onclick=()=>{status('Suche Standort …');navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>{map.setView([p.coords.latitude,p.coords.longitude],13);status('')},e=>status(e&&e.code===1?'Standort blockiert: Erlaube den Standort für diese Seite im Browser (Schloss-Symbol in der Adressleiste) oder suche oben einen Ort.':'Standort nicht verfügbar. Suche oben einen Ort oder verschiebe die Karte.'),{timeout:10000}):status('Standort nicht verfügbar.')};
-['gMin','gMax','dMin','dMax','sort','onlyTail','onlyDo','surf'].forEach(i=>$('#'+i).addEventListener('input',render));
+['gMin','gMax','dMin','dMax','sort','onlyTail','onlyDo','surf','onlyView'].forEach(i=>$('#'+i).addEventListener('input',render));
 $('#atype').addEventListener('input',()=>{if(tok&&!state.demo){state.segs=segsFromDb(LS.get('segdb',{}));afterLoad()}});
 $('#hour').addEventListener('input',e=>setHour(+e.target.value));
-$('#list').addEventListener('click',e=>{const b=e.target.closest('.seg');if(b)select(b.dataset.id)});
+$('#list').addEventListener('click',e=>{
+ const bb=e.target.closest('[data-bulk]');
+ if(bb){const ids=filtered().map(o=>String(o.s.id)),v=bb.dataset.bulk;
+  if(bb.dataset.armed!=='1'){bb.dataset.armed='1';bb.textContent=`${ids.length} wirklich ${v==='off'?'Offroad':v==='road'?'Straße':'automatisch'}?`;return}
+  const db=LS.get('segdb',{});for(const id of ids){const o=db[id];if(!o)continue;if(v)o.ovr=v;else delete o.ovr;o.surf=surfOf(o)}
+  LS.set('segdb',db);for(const x of state.segs){const o=db[String(x.id)];if(o){x.ovr=o.ovr;x.surf=o.surf}}
+  status(`${ids.length} Segmente ${v?'markiert':'auf automatisch zurückgesetzt'}.`);render();return}
+ const b=e.target.closest('.seg');if(b)select(b.dataset.id)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#detail').classList.contains('open'))$('#dx').click()});
 
 showWho();render();handleReturn().then(()=>{if(tok&&!tok.ath)loadAthlete();if(tok){const db=LS.get('segdb',{});if(Object.keys(db).length){state.segs=segsFromDb(db);afterLoad().then(classifyOSM)}}});
