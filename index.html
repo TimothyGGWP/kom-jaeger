@@ -174,12 +174,12 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
   <h2 style="font-size:18px;margin-top:6px">Deine Leistung</h2>
   <p class="small" style="margin:0">Wird nach dem Verbinden aus deinem Strava-Profil übernommen (FTP, Gewicht), falls dort hinterlegt.</p>
   <div class="row">
-   <label>FTP (Watt)<input type="number" id="ftp" value="250" step="any"></label>
-   <label>Körpergewicht (kg)<input type="number" id="kg" value="75" step="any"></label>
+   <label>FTP (Watt)<input type="number" id="ftp" value="250" step="1"></label>
+   <label>Körpergewicht (kg)<input type="number" id="kg" value="75" step="0.1"></label>
   </div>
   <div class="row">
-   <label>Rad + Ausrüstung (kg)<input type="number" id="bike" value="9" step="any"></label>
-   <label>Sprint-Reserve W′ (kJ)<input type="number" id="wp" value="18" step="any"></label>
+   <label>Rad + Ausrüstung (kg)<input type="number" id="bike" value="9" step="0.1"></label>
+   <label>Sprint-Reserve W′ (kJ)<input type="number" id="wp" value="18" step="0.1"></label>
   </div>
   <div class="row">
    <label>Position<select id="cda">
@@ -191,8 +191,8 @@ dialog code{background:var(--bg);padding:1px 5px;border-radius:5px;overflow-wrap
    </select></label>
   </div>
   <div class="row">
-   <label>Rollwiderstand Straße (rauer Asphalt)<input type="number" id="crrR" value="0.006" step="any"></label>
-   <label>Rollwiderstand Offroad (grober Schotter)<input type="number" id="crrO" value="0.015" step="any"></label>
+   <label>Rollwiderstand Straße (rauer Asphalt)<input type="number" id="crrR" value="0.006" step="0.001"></label>
+   <label>Rollwiderstand Offroad (grober Schotter)<input type="number" id="crrO" value="0.015" step="0.001"></label>
   </div>
   <div id="bikes"></div>
   <p class="small" style="margin:0">Wird je Segment automatisch nach Untergrund gewählt. Unbekannter Untergrund zählt als Straße.</p>
